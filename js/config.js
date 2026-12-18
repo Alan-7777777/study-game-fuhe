@@ -2,7 +2,7 @@
 window.GAME_CONFIG = {
   // 部署 Google Apps Script 後，把「網頁應用程式」網址貼在這裡（見 docs/部署說明.md）。
   // 留空時只能用「試玩模式」，不會記錄成績與進度。
-  GAS_URL: "",
+  GAS_URL: "https://script.google.com/macros/s/AKfycbwzgypewTXTIoXwko1597TRqMyJrJnkJyO1QVJ0_vo82ImydprakHeZ4Dl2azHqW524/exec",
 
   // ── 出題節奏（熟練度分批推進）──
   DUNGEON_SIZE: 25,        // 每個副本（樓層）的題數，依題號順序切分
