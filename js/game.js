@@ -124,9 +124,14 @@
     var banks = (window.BANK_MANIFEST || []).map(function (m) {
       return '<button class="btn ghost small" data-demo="' + esc(m.id) + '">' + esc(m.name) + "（" + m.count + " 題）</button>";
     }).join("");
-    var bg = World.asset("title");
+    // 登入背景：總世界地圖 > 各職群地圖輪播 > 開場圖 > 程式繪製
+    var world = World.asset("world"), maps = [];
+    if (world) maps = [world];
+    else (window.BANK_MANIFEST || []).forEach(function (m) { var a = World.asset("map-" + m.id); if (a) maps.push(a); });
+    if (!maps.length && World.asset("title")) maps = [World.asset("title")];
+    var bgHTML = maps.length ? maps.map(function (u, i) { return '<img class="slide' + (i === 0 ? " on" : "") + '" src="' + u + '" alt="">'; }).join("") : World.titleSVG();
     $("#login").innerHTML =
-      '<div class="title-bg">' + (bg ? '<img src="' + bg + '" alt="">' : World.titleSVG()) + "</div>" +
+      '<div class="title-bg map-bg">' + bgHTML + "</div>" +
       '<div class="title-logo"><h1>勇者闖關</h1><p>背誦 RPG</p></div>' +
       '<div class="login-card glass">' +
       '<div class="logo-hero">' + Art.hero({ weapon: 3, armor: 2, helmet: 1, pet: 3 }) + "</div>" +
@@ -143,6 +148,12 @@
     $all("[data-demo]").forEach(function (b) {
       b.addEventListener("click", function () { startDemo(b.getAttribute("data-demo")); });
     });
+    clearInterval(renderLogin._t);
+    if (maps.length > 1) renderLogin._t = setInterval(function () {
+      var sl = $all("#login .slide"); if (!sl.length || !$("#login").classList.contains("active")) return;
+      var k = sl.findIndex(function (e) { return e.classList.contains("on"); });
+      sl[k].classList.remove("on"); sl[(k + 1) % sl.length].classList.add("on");
+    }, 6000);
     Sound.music("town");
     show("login");
   }
