@@ -1,20 +1,20 @@
 /* 世界觀：職群地圖分區、美術圖檔（有圖用圖，沒圖用程式繪製的臨時版） */
 (function () {
   // 每個職群 3 個區域。樓層依比例分配：前 30% / 中 40% / 後 30%（10 層 → 1–3、4–7、8–10）
-  // pos：區域節點在地圖上的位置（百分比，左上為 0,0）；換成 Gemini 圖後依圖微調
+  // pos：臨時 SVG 地圖上的節點位置；img：Gemini 地圖圖上的節點位置（百分比，左上為 0,0）
   var THEMES = {
     "01114": {
       regions: [
-        { name: "齒輪前哨", icon: "⚙️", color: "#2bb3a3", pos: [20, 74] },
-        { name: "鍛造要塞", icon: "🔥", color: "#f76707", pos: [50, 47] },
-        { name: "星鐵王城", icon: "🏰", color: "#4263eb", pos: [80, 21] }
+        { name: "齒輪前哨", icon: "⚙️", color: "#2bb3a3", pos: [20, 74], img: [24, 64] },
+        { name: "鍛造要塞", icon: "🔥", color: "#f76707", pos: [50, 47], img: [50, 64] },
+        { name: "星鐵王城", icon: "🏰", color: "#4263eb", pos: [80, 21], img: [78, 44] }
       ]
     },
     "04114": {
       regions: [
-        { name: "港口市集", icon: "🐟", color: "#1c7ed6", pos: [20, 74] },
-        { name: "星光大飯店", icon: "🍽️", color: "#ae3ec9", pos: [50, 47] },
-        { name: "美食王宮", icon: "👑", color: "#f59f00", pos: [80, 21] }
+        { name: "港口市集", icon: "🐟", color: "#1c7ed6", pos: [20, 74], img: [26, 60] },
+        { name: "星光大飯店", icon: "🍽️", color: "#ae3ec9", pos: [50, 47], img: [38, 40] },
+        { name: "美食王宮", icon: "👑", color: "#f59f00", pos: [80, 21], img: [86, 52] }
       ]
     },
     _default: {

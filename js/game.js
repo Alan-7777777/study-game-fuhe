@@ -256,18 +256,19 @@
     if (selRegion == null) selRegion = App.mapRegion != null ? App.mapRegion : curRegion;
     App.mapRegion = selRegion;
     var mapImg = World.asset("map-" + App.bank.id);
+    function npos(r) { return (mapImg && r.img) || r.pos; }
     var nodes = T.regions.map(function (r, i) {
-      var a = rr[i][0], b = rr[i][1];
+      var a = rr[i][0], b = rr[i][1], P = npos(r);
       if (a > b) return "";
       var unlocked = L.isUnlocked(a), fam = 0, tot = 0, allClear = true;
       for (var d = a; d <= b; d++) { var fs = floorState(d); fam += fs.s.familiar; tot += fs.s.total; if (fs.state !== "clear") allClear = false; }
       var st = !unlocked ? "locked" : allClear ? "clear" : i === curRegion ? "current" : "open";
       var badge = st === "locked" ? "🔒 尚未解鎖" : st === "clear" ? "👑 已制霸" : st === "current" ? "◆ 目前關卡" : "可挑戰";
-      return '<button class="map-node ' + st + (i === selRegion ? " sel" : "") + (r.pos[0] > 62 ? " flip" : "") + '" data-region="' + i + '" style="left:' + r.pos[0] + "%;top:" + r.pos[1] + "%;--rc:" + r.color + '">' +
+      return '<button class="map-node ' + st + (i === selRegion ? " sel" : "") + (P[0] > 62 ? " flip" : "") + '" data-region="' + i + '" style="left:' + P[0] + "%;top:" + P[1] + "%;--rc:" + r.color + '">' +
         '<span class="pin">' + (st === "locked" ? "🔒" : r.icon) + "</span>" +
         '<span class="chip"><small>' + badge + "</small><b>" + esc(r.name) + "</b><i>第 " + (a + 1) + "–" + (b + 1) + " 層・" + (tot ? Math.round(fam / tot * 100) : 0) + "%</i></span></button>";
     }).join("");
-    var hp = T.regions[curRegion].pos;
+    var hp = npos(T.regions[curRegion]);
     var heroMark = '<div class="map-hero' + (hp[0] > 62 ? " flip" : "") + '" style="left:' + hp[0] + "%;top:" + hp[1] + '%">' + Art.hero(heroEq()) + "</div>";
     var R0 = T.regions[selRegion], a0 = rr[selRegion][0], b0 = rr[selRegion][1], floors = "";
     for (var d = a0; d <= b0; d++) {
