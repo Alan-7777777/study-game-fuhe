@@ -1,0 +1,14 @@
+[
+ {
+  "id": "01114",
+  "name": "機械職群",
+  "count": 250,
+  "file": "banks/bank-01114.js"
+ },
+ {
+  "id": "04114",
+  "name": "餐旅職群",
+  "count": 250,
+  "file": "banks/bank-04114.js"
+ }
+]

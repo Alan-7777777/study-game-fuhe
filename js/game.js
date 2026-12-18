@@ -1,0 +1,825 @@
+/* 勇者闖關背誦 RPG 主程式：畫面、戰鬥、養成 */
+(function () {
+  var C = window.GAME_CONFIG, I = window.Items;
+  var App = { sid: "", name: "", group: "", bank: null, save: null, learn: null, demo: false, sync: "" };
+  window.App = App; // 方便除錯與自動測試
+
+  // ───────── 小工具 ─────────
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function rint(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+  function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = rint(0, i); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function pct(x) { return Math.round(x * 100) + "%"; }
+  function show(id) {
+    $all(".screen").forEach(function (s) { s.classList.toggle("active", s.id === id); });
+    window.scrollTo(0, 0);
+  }
+  function toast(msg, cls) {
+    var t = document.createElement("div");
+    t.className = "toast " + (cls || "");
+    t.textContent = msg;
+    $("#toasts").appendChild(t);
+    setTimeout(function () { t.classList.add("out"); }, 1800);
+    setTimeout(function () { t.remove(); }, 2300);
+  }
+  function modal(html, cls) {
+    var m = document.createElement("div");
+    m.className = "modal-bg";
+    m.innerHTML = '<div class="modal ' + (cls || "") + '">' + html + "</div>";
+    $("#modals").appendChild(m);
+    return { el: m, close: function () { m.remove(); } };
+  }
+  function confirmBox(msg, ok) {
+    var m = modal('<p class="confirm-msg">' + esc(msg) + '</p><div class="row"><button class="btn ghost" data-a="no">取消</button><button class="btn" data-a="yes">確定</button></div>');
+    m.el.addEventListener("click", function (e) {
+      var a = e.target.getAttribute("data-a");
+      if (a === "no") m.close();
+      if (a === "yes") { m.close(); ok(); }
+    });
+  }
+
+  // ───────── 存檔 ─────────
+  function newSave(bankId) {
+    var sword = I.make("weapon", 0); sword.name = "木劍";
+    return {
+      v: 1, bank: bankId, ts: Date.now(), turn: 0, gold: 0, stones: 0, smith: 1,
+      abil: { hp: 0, atk: 0, time: 0 }, inv: [sword], eq: { weapon: sword.id },
+      q: {}, dun: {}, pity: { p: 0, g: 0 }, tot: { runs: 0, c: 0, w: 0, chests: 0 }
+    };
+  }
+  function persist(run) {
+    App.save.ts = Date.now();
+    if (App.demo) return;
+    Api.save(App.sid, App.name, App.bank.id, App.save, run,
+      { total: App.bank.questions.length, highest: App.learn.highestUnlocked() + 1 });
+  }
+  function setSync(s) {
+    App.sync = s;
+    var el = $("#sync");
+    if (!el) return;
+    var map = {
+      demo: "🧪 試玩模式（不記錄）", saving: "⏳ 進度上傳中…", saved: "☁️ 進度已同步",
+      offline: "⚠️ 連線失敗，下次自動補傳", error: "⚠️ 上傳失敗，下次自動補傳"
+    };
+    el.textContent = map[s] || "";
+    el.className = "sync " + s;
+  }
+  Api.onStatus(setSync);
+
+  // ───────── 角色數值 ─────────
+  function equipped(slot) {
+    var id = App.save.eq[slot];
+    for (var k = 0; k < App.save.inv.length; k++) if (App.save.inv[k].id === id) return App.save.inv[k];
+    return null;
+  }
+  function playerStats() {
+    var s = App.save, out = {
+      hp: C.BASE_HP + s.abil.hp * 10, atk: C.BASE_ATK + s.abil.atk * 2, crit: C.BASE_CRIT,
+      time: C.BASE_TIME + s.abil.time, shield: 0, fifty: 0, hint: 0, gold: 0, luck: 0, regen: 0, comboPlus: 0
+    };
+    Object.keys(I.SLOTS).forEach(function (slot) {
+      var st = I.stats(equipped(slot));
+      Object.keys(st).forEach(function (k) { out[k] = (out[k] || 0) + st[k]; });
+    });
+    return out;
+  }
+  function heroEq() {
+    var e = {};
+    Object.keys(I.SLOTS).forEach(function (slot) { var it = equipped(slot); e[slot] = it ? it.r : null; });
+    return e;
+  }
+
+  // ───────── 題庫載入 ─────────
+  function loadBank(id) {
+    return new Promise(function (resolve, reject) {
+      window.QUESTION_BANKS = window.QUESTION_BANKS || {};
+      if (window.QUESTION_BANKS[id]) return resolve(window.QUESTION_BANKS[id]);
+      var m = (window.BANK_MANIFEST || []).filter(function (x) { return x.id === id; })[0];
+      if (!m) return reject(new Error("找不到題庫 " + id));
+      var sc = document.createElement("script");
+      sc.src = m.file;
+      sc.onload = function () { window.QUESTION_BANKS[id] ? resolve(window.QUESTION_BANKS[id]) : reject(new Error("題庫格式錯誤")); };
+      sc.onerror = function () { reject(new Error("題庫載入失敗")); };
+      document.head.appendChild(sc);
+    });
+  }
+  // 名單上的「職群」可以填代碼（01114）或名稱（機械、機械群、機械職群）
+  function matchBank(group) {
+    var g = String(group || "").trim();
+    var list = window.BANK_MANIFEST || [];
+    for (var k = 0; k < list.length; k++) {
+      var m = list[k], short = m.name.replace(/職群$|群$/, "");
+      if (m.id === g || m.name === g || g.indexOf(short) >= 0) return m;
+    }
+    return null;
+  }
+
+  // ───────── 登入 ─────────
+  function renderLogin(msg) {
+    var banks = (window.BANK_MANIFEST || []).map(function (m) {
+      return '<button class="btn ghost small" data-demo="' + esc(m.id) + '">' + esc(m.name) + "（" + m.count + " 題）</button>";
+    }).join("");
+    $("#login").innerHTML =
+      '<div class="login-card">' +
+      '<div class="logo-hero">' + Art.hero({ weapon: 3, armor: 2, helmet: 1, pet: 3 }) + "</div>" +
+      '<h1 class="title">勇者闖關<span>背誦 RPG</span></h1>' +
+      '<p class="sub">答對就能攻擊，記住答案才是最強的裝備！</p>' +
+      '<label class="lbl" for="sid">輸入班級座號（例：80105）</label>' +
+      '<input id="sid" class="sid-input" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" placeholder="班級 3 碼＋座號 2 碼">' +
+      '<button id="btnLogin" class="btn big">開始冒險</button>' +
+      '<p class="msg" id="loginMsg">' + esc(msg || "") + "</p>" +
+      '<details class="demo"><summary>試玩模式（不記錄成績與進度）</summary><div class="row wrap">' + banks + "</div></details>" +
+      "</div>";
+    var input = $("#sid");
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") doLogin(); });
+    $("#btnLogin").addEventListener("click", doLogin);
+    $all("[data-demo]").forEach(function (b) {
+      b.addEventListener("click", function () { startDemo(b.getAttribute("data-demo")); });
+    });
+    show("login");
+  }
+
+  function doLogin() {
+    var sid = $("#sid").value.replace(/\D/g, "");
+    var msg = $("#loginMsg");
+    if (!/^\d{5}$/.test(sid)) { msg.textContent = "請輸入 5 位數字：班級 3 碼＋座號 2 碼。"; return; }
+    if (!Api.enabled()) { msg.textContent = "老師還沒設定成績後台，請先用下方的試玩模式。"; return; }
+    msg.textContent = "查詢名單中…";
+    $("#btnLogin").disabled = true;
+    Api.login(sid).then(function (res) {
+      $("#btnLogin").disabled = false;
+      if (!res.ok) { msg.textContent = res.error || "名單中找不到這個班級座號，請確認或詢問老師。"; return; }
+      var m = matchBank(res.group);
+      if (!m) { msg.textContent = "你的職群「" + res.group + "」題庫尚未上架，請詢問老師。"; return; }
+      return loadBank(m.id).then(function (bank) {
+        App.sid = sid; App.name = res.name || sid; App.group = m.name; App.demo = false;
+        enterGame(bank, res.saveObj && res.saveObj.bank === bank.id ? res.saveObj : null);
+        if (res.hadPending) Api.flush(sid);
+        setSync("saved");
+      });
+    }).catch(function (e) {
+      $("#btnLogin").disabled = false;
+      msg.textContent = "連線失敗，請確認網路後再試一次。（" + e.message + "）";
+    });
+  }
+
+  function startDemo(id) {
+    loadBank(id).then(function (bank) {
+      App.sid = ""; App.name = "試玩勇者"; App.group = bank.name; App.demo = true;
+      enterGame(bank, null);
+      setSync("demo");
+    });
+  }
+
+  function enterGame(bank, save) {
+    App.bank = bank;
+    App.save = save || newSave(bank.id);
+    App.learn = new Learn(bank, App.save);
+    renderHome();
+  }
+
+  function logout() {
+    confirmBox("確定要登出嗎？進度已自動儲存。", function () {
+      var sid = App.sid;
+      if (sid) Api.flush(sid);
+      App.sid = ""; App.name = ""; App.bank = null; App.save = null; App.learn = null;
+      renderLogin("已登出。");
+    });
+  }
+
+  // ───────── 基地 ─────────
+  function topBar(title, back) {
+    return '<div class="topbar">' +
+      (back ? '<button class="btn ghost small" data-nav="home">← 基地</button>' : '<span class="who">' + esc(App.name) + "<small>" + esc(App.group) + "</small></span>") +
+      '<span class="ttl">' + esc(title || "") + "</span>" +
+      '<span class="wallet"><b class="gold">🪙 ' + App.save.gold + '</b><b class="stone">💎 ' + App.save.stones + "</b></span></div>";
+  }
+  function bindNav(root) {
+    $all("[data-nav]", root).forEach(function (b) {
+      b.addEventListener("click", function () { NAV[b.getAttribute("data-nav")](); });
+    });
+  }
+
+  function renderHome() {
+    var L = App.learn, ts = L.totalStats(), st = playerStats();
+    var cur = L.highestUnlocked();
+    var cs = L.stats(cur);
+    $("#home").innerHTML = topBar("勇者基地") +
+      '<div class="home-grid">' +
+      '<div class="hero-card"><div class="hero-big">' + Art.hero(heroEq()) + "</div>" +
+      '<div class="hero-stats"><span>❤️ ' + st.hp + "</span><span>⚔️ " + st.atk + "</span><span>⏱️ " + st.time + "秒</span><span>💥 " + pct(st.crit) + "</span></div></div>" +
+      '<div class="progress-card"><h3>學習進度</h3>' +
+      '<div class="bar"><i style="width:' + pct(ts.mastery) + '"></i></div>' +
+      "<p>全題庫已熟悉 <b>" + ts.familiar + "</b> / " + ts.total + " 題（" + pct(ts.mastery) + "）</p>" +
+      "<p>目前樓層：第 " + (cur + 1) + " 層，熟悉 " + cs.familiar + " / " + cs.total + " 題</p>" +
+      '<p id="sync" class="sync"></p></div>' +
+      "</div>" +
+      '<div class="menu">' +
+      '<button class="btn big" data-nav="tower">⚔️ 出發闖關</button>' +
+      '<button class="btn" data-nav="bag">🎒 背包與裝備</button>' +
+      '<button class="btn" data-nav="smith">🔨 鐵匠鋪</button>' +
+      '<button class="btn" data-nav="train">💪 勇者修練</button>' +
+      '<button class="btn" data-nav="record">📖 學習紀錄・錯題本</button>' +
+      '<button class="btn ghost" id="btnLogout">登出</button>' +
+      "</div>";
+    bindNav($("#home"));
+    $("#btnLogout").addEventListener("click", logout);
+    setSync(App.demo ? "demo" : App.sync || "saved");
+    show("home");
+  }
+
+  // ───────── 闖關塔 ─────────
+  function renderTower() {
+    var L = App.learn, html = "";
+    for (var d = 0; d < L.dungeonCount(); d++) {
+      var s = L.stats(d), nums = L.dungeonNums(d), un = L.isUnlocked(d), boss = L.bossBeaten(d);
+      var state = !un ? "locked" : (boss && s.mastery >= C.UNLOCK_MASTERY ? "clear" : "open");
+      var need = !un ? "需第 " + d + " 層熟悉 " + pct(C.UNLOCK_MASTERY) + " 並打倒 Boss" :
+        state === "clear" ? "已制霸！可重刷複習、農裝備" : (boss ? "Boss 已倒，熟悉度達 " + pct(C.UNLOCK_MASTERY) + " 解鎖下一層" : "打倒 Boss 並熟悉 " + pct(C.UNLOCK_MASTERY) + " 解鎖下一層");
+      html += '<button class="floor ' + state + '" ' + (un ? 'data-floor="' + d + '"' : "disabled") + ">" +
+        '<div class="floor-mon">' + Art.monster(App.bank.id, d, "practice", true) + "</div>" +
+        '<div class="floor-info"><b>第 ' + (d + 1) + " 層</b><small>題 " + nums[0] + "–" + nums[nums.length - 1] + "</small>" +
+        '<div class="bar sm"><i style="width:' + pct(s.mastery) + '"></i></div>' +
+        "<small>熟悉 " + s.familiar + "/" + s.total + "・已學 " + s.introduced + "/" + s.total + "</small>" +
+        '<small class="need">' + (state === "locked" ? "🔒 " : state === "clear" ? "👑 " : "") + need + "</small></div></button>";
+    }
+    $("#tower").innerHTML = topBar("選擇樓層", true) + '<p class="hint-line">每層 ' + C.MINIONS_PER_STAGE + " 隻小怪＋1 隻 Boss。新題目一次只開放 " + C.BATCH_SIZE + " 題，連續答對 " + C.FAMILIAR_STREAK + " 次才算熟悉，熟悉了才會出新題。</p>" +
+      '<div class="floors">' + html + "</div>";
+    bindNav($("#tower"));
+    $all("[data-floor]").forEach(function (b) {
+      b.addEventListener("click", function () { startRun(+b.getAttribute("data-floor")); });
+    });
+    show("tower");
+  }
+
+  // ───────── 戰鬥 ─────────
+  var R = null; // 本局狀態
+
+  var BUFFS = [
+    { id: "atk", name: "力量藥水", desc: "攻擊力 +20%", apply: function () { R.atkMul += 0.2; } },
+    { id: "heal", name: "回復藥草", desc: "回復 40% 生命", apply: function () { R.hp = Math.min(R.maxHp, R.hp + Math.round(R.maxHp * 0.4)); } },
+    { id: "crit", name: "鷹眼祝福", desc: "暴擊率 +10%", apply: function () { R.crit += 0.1; } },
+    { id: "time", name: "沙漏", desc: "作答時間 +5 秒", apply: function () { R.time += 5; } },
+    { id: "shield", name: "守護泡泡", desc: "護盾 +1（抵擋 1 次答錯）", apply: function () { R.shield += 1; } },
+    { id: "gold", name: "招財貓", desc: "本局金幣 +30%", apply: function () { R.goldMul += 0.3; } },
+    { id: "fifty", name: "看穿之眼", desc: "「刪去錯誤選項」+1 次", apply: function () { R.fifty += 1; } },
+    { id: "energy", name: "鬥志全開", desc: "必殺能量 +50", apply: function () { R.energy = Math.min(100, R.energy + 50); } }
+  ];
+
+  function startRun(d) {
+    var st = playerStats();
+    R = {
+      d: d, idx: 0, hp: st.hp, maxHp: st.hp, atk: st.atk, atkMul: 1, crit: st.crit, time: st.time,
+      shield: st.shield, fifty: st.fifty, hint: st.hint, goldMul: 1 + st.gold, luck: st.luck, regen: st.regen,
+      comboPlus: st.comboPlus, combo: 0, energy: 0, ult: false,
+      correct: 0, wrong: 0, wrongNums: [], gold: 0, stones: 0, learned: 0, start: Date.now(),
+      mon: null, q: null, timer: null, locked: false
+    };
+    renderBattleShell();
+    spawn();
+  }
+
+  function renderBattleShell() {
+    $("#battle").innerHTML =
+      '<div class="bhead"><button class="btn ghost small" id="btnQuit">撤退</button>' +
+      '<span class="stage" id="stage"></span><span class="wallet"><b class="gold" id="runGold">🪙 0</b></span></div>' +
+      '<div class="arena">' +
+      '<div class="side mon-side"><div class="mon-name" id="monName"></div><div class="hpbar mon"><i id="monHp"></i></div><div class="mon-wrap" id="monWrap"></div></div>' +
+      '<div class="side hero-side"><div class="hero-wrap" id="heroWrap">' + Art.hero(heroEq()) + '</div><div class="hpbar hero"><i id="heroHp"></i><span id="heroHpTxt"></span></div>' +
+      '<div class="badges"><span id="comboTxt" class="combo"></span><span id="shieldTxt"></span></div></div>' +
+      '<div id="fx" class="fx"></div></div>' +
+      '<div class="energy"><i id="energy"></i><button id="btnUlt" class="ult" disabled>必殺技</button></div>' +
+      '<div class="qcard" id="qcard"></div>' +
+      '<div class="skills"><button class="btn small skill" id="btnFifty"></button><button class="btn small skill" id="btnHint"></button></div>';
+    $("#btnQuit").addEventListener("click", function () {
+      confirmBox("要撤退嗎？已學到的熟練度會保留，但拿不到 Boss 寶箱。", function () { endRun("撤退"); });
+    });
+    $("#btnUlt").addEventListener("click", function () {
+      if (R.energy >= 100 && !R.ult) { R.ult = true; R.energy = 0; updateHud(); toast("必殺技準備！下一題答對造成 3 倍傷害", "ult"); }
+    });
+    $("#btnFifty").addEventListener("click", function () { useRemove("fifty"); });
+    $("#btnHint").addEventListener("click", useHint);
+    show("battle");
+  }
+
+  function updateHud() {
+    var stage = "";
+    for (var k = 0; k < C.MINIONS_PER_STAGE; k++) stage += k < R.idx ? "●" : "○";
+    stage += R.idx >= C.MINIONS_PER_STAGE ? " 👑" : " ♔";
+    $("#stage").textContent = "第 " + (R.d + 1) + " 層　" + stage;
+    $("#runGold").textContent = "🪙 " + R.gold;
+    $("#heroHp").style.width = pct(Math.max(0, R.hp) / R.maxHp);
+    $("#heroHpTxt").textContent = Math.max(0, R.hp) + " / " + R.maxHp;
+    if (R.mon) $("#monHp").style.width = pct(Math.max(0, R.mon.hp) / R.mon.maxHp);
+    $("#comboTxt").textContent = R.combo >= 2 ? R.combo + " 連擊！" : "";
+    $("#comboTxt").className = "combo" + (R.combo >= 5 ? " hot" : "");
+    $("#shieldTxt").textContent = R.shield > 0 ? "🫧 護盾 ×" + R.shield : "";
+    $("#energy").style.width = R.ult ? "100%" : R.energy + "%";
+    $(".energy").classList.toggle("full", R.energy >= 100 || R.ult);
+    var u = $("#btnUlt");
+    u.disabled = !(R.energy >= 100) || R.ult;
+    u.textContent = R.ult ? "必殺準備中" : "必殺技";
+    $("#btnFifty").textContent = "✂️ 刪去錯誤選項 ×" + R.fifty;
+    $("#btnFifty").disabled = R.fifty <= 0 || R.locked;
+    $("#btnHint").textContent = "💡 首字提示 ×" + R.hint;
+    $("#btnHint").disabled = R.hint <= 0 || R.locked;
+    $("#btnHint").style.display = R.hint > 0 || playerStats().hint > 0 ? "" : "none";
+    $("#btnFifty").style.display = R.fifty > 0 || playerStats().fifty > 0 ? "" : "none";
+  }
+
+  function spawn() {
+    var boss = R.idx >= C.MINIONS_PER_STAGE;
+    var pick = App.learn.pick(R.d, { boss: boss });
+    var d = R.d;
+    var hp = boss ? Math.round(C.BOSS_HP * (1 + 0.25 * d)) : C.MINION_HP + 2 * d;
+    R.mon = {
+      boss: boss, hp: hp, maxHp: hp, atk: boss ? C.BOSS_ATK + 4 * d : C.MINION_ATK + 3 * d,
+      kind: pick.kind, seed: rint(0, 99), double: false
+    };
+    var name = boss ? "第 " + (d + 1) + " 層 Boss" :
+      pick.kind === "revenge" ? "復仇怪（答對獎勵 ×2）" : pick.kind === "review" ? "老對手（複習）" :
+      pick.kind === "new" ? "新怪物出現！" : "小怪 " + (R.idx + 1) + " / " + C.MINIONS_PER_STAGE;
+    $("#monName").textContent = name;
+    $("#monName").className = "mon-name " + pick.kind + (boss ? " boss" : "");
+    $("#monWrap").innerHTML = Art.monster(App.bank.id, R.mon.seed, pick.kind, boss);
+    $("#monWrap").className = "mon-wrap enter";
+    updateHud();
+    ask(pick);
+  }
+
+  function nextQuestionSameMonster() {
+    var pick = App.learn.pick(R.d, { boss: R.mon.boss });
+    if (pick.kind === "revenge" && !R.mon.boss) R.mon.kind = "revenge";
+    ask(pick);
+  }
+
+  function canShuffle(q) {
+    if (q.image) return false;
+    return !q.options.some(function (o) { return /以上|皆|兩者|二者|均是|均非|\(\d\)|（\d）|甲|乙/.test(o); });
+  }
+
+  function ask(pick) {
+    var q = App.learn.byNum[pick.num];
+    var order = [0, 1, 2, 3];
+    if (canShuffle(q)) shuffle(order);
+    R.q = { q: q, kind: pick.kind, order: order, intro: pick.kind === "new", removed: [] };
+    if (pick.kind === "new") {
+      R.learned++;
+      showIntro(q, function () { renderQuestion(); });
+    } else renderQuestion();
+  }
+
+  function stemHTML(q) {
+    if (q.image) return '<img class="qimg" src="' + esc(q.image) + '" alt="第 ' + q.num + ' 題">';
+    var t = esc(q.stem);
+    if (q.tail) t += ' <span class="blank">＿＿</span> ' + esc(q.tail);
+    return t;
+  }
+  function optLabel(q, k) { return q.image ? "（" + (k + 1) + "）" : esc(q.options[k]); }
+
+  function showIntro(q, done) {
+    var ans = q.answer - 1;
+    var m = modal(
+      '<div class="intro-head">📜 新怪物情報</div>' +
+      '<p class="intro-tip">先看一次題目和答案，牠馬上就會考你！這一次答錯不扣血。</p>' +
+      '<div class="intro-q"><small>第 ' + q.num + " 題</small>" + stemHTML(q) + "</div>" +
+      '<div class="intro-a">正解：<b>（' + q.answer + "）" + (q.image ? "" : esc(q.options[ans])) + "</b></div>" +
+      '<button class="btn big" data-a="ok">記住了，開戰！</button>', "intro");
+    $("[data-a=ok]", m.el).addEventListener("click", function () { m.close(); done(); });
+  }
+
+  function renderQuestion() {
+    var Q = R.q, q = Q.q;
+    var tag = Q.kind === "revenge" ? '<span class="tag revenge">復仇題</span>' : Q.kind === "review" ? '<span class="tag review">複習</span>' :
+      Q.intro ? '<span class="tag new">剛學的</span>' : "";
+    var lv = App.learn.level(q.num);
+    var stars = "";
+    for (var k = 0; k < 5; k++) stars += k < lv ? "★" : "☆";
+    var opts = Q.order.map(function (k) {
+      return '<button class="opt" data-k="' + k + '"><span class="okey">' + (k + 1) + "</span><span>" + optLabel(q, k) + "</span></button>";
+    }).join("");
+    $("#qcard").innerHTML =
+      '<div class="qmeta">' + tag + '<span class="qnum">第 ' + q.num + ' 題</span><span class="stars" title="熟練度">' + stars + "</span></div>" +
+      '<div class="qtext">' + stemHTML(q) + "</div>" +
+      '<div class="timer"><i id="timerBar"></i></div>' +
+      '<div class="opts">' + opts + "</div>" +
+      '<div class="hint-box" id="hintBox"></div>';
+    $all(".opt", $("#qcard")).forEach(function (b) {
+      b.addEventListener("click", function () { answer(+b.getAttribute("data-k")); });
+    });
+    var img = $("#qcard .qimg");
+    if (img) img.addEventListener("click", function () { $("#qcard .qtext").classList.toggle("zoom"); });
+    R.locked = false;
+    updateHud();
+    startTimer();
+  }
+
+  function startTimer() {
+    clearInterval(R.timer);
+    var total = R.time * 1000, start = Date.now();
+    var bar = $("#timerBar");
+    R.timer = setInterval(function () {
+      var left = Math.max(0, total - (Date.now() - start));
+      if (bar) { bar.style.width = (left / total * 100) + "%"; bar.classList.toggle("low", left < 5000); }
+      if (left <= 0) { clearInterval(R.timer); if (!R.locked) answer(-1); }
+    }, 100);
+  }
+
+  function useRemove(kind) {
+    if (R.locked) return;
+    if (kind === "fifty") { if (R.fifty <= 0) return; R.fifty--; }
+    removeWrong(1);
+    updateHud();
+  }
+  function removeWrong(n) {
+    var Q = R.q, ans = Q.q.answer - 1;
+    var cands = [0, 1, 2, 3].filter(function (k) { return k !== ans && Q.removed.indexOf(k) < 0; });
+    shuffle(cands).slice(0, n).forEach(function (k) {
+      Q.removed.push(k);
+      var b = $('.opt[data-k="' + k + '"]');
+      if (b) { b.disabled = true; b.classList.add("removed"); }
+    });
+  }
+  // 首字提示：正解只有 1–2 個字或為圖片題時，改為刪去 1 個錯誤選項（避免直接洩漏答案）
+  function useHint() {
+    if (R.locked || R.hint <= 0) return;
+    R.hint--;
+    var q = R.q.q;
+    var a = q.image ? "" : q.options[q.answer - 1];
+    if (!a || a.length <= 2) { removeWrong(1); $("#hintBox").textContent = "💡 提示：已幫你刪去 1 個錯誤選項。"; }
+    else $("#hintBox").textContent = "💡 提示：正解的第一個字是「" + a.charAt(0) + "」";
+    updateHud();
+  }
+
+  function fx(text, cls) {
+    var f = document.createElement("div");
+    f.className = "float " + (cls || "");
+    f.textContent = text;
+    $("#fx").appendChild(f);
+    setTimeout(function () { f.remove(); }, 1200);
+  }
+  function anim(el, cls) {
+    if (!el) return;
+    el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  }
+
+  function answer(k) {
+    if (R.locked) return;
+    R.locked = true;
+    clearInterval(R.timer);
+    var Q = R.q, q = Q.q, correct = k === q.answer - 1;
+    $all(".opt").forEach(function (b) {
+      var kk = +b.getAttribute("data-k");
+      b.disabled = true;
+      if (kk === q.answer - 1) b.classList.add("right");
+      else if (kk === k) b.classList.add("wrong");
+    });
+    var res = App.learn.record(q.num, correct, Q.intro);
+    App.save.tot[correct ? "c" : "w"]++;
+    if (correct) {
+      R.correct++;
+      R.combo += 1 + R.comboPlus;
+      R.energy = Math.min(100, R.energy + 20);
+      if (res.wasRevenge) R.mon.double = true;
+      var crit = Math.random() < R.crit;
+      var mult = R.atkMul * (1 + Math.min(R.combo, 10) * 0.05) * (crit ? 2 : 1) * (R.ult ? 3 : 1);
+      var dmg = Math.max(1, Math.round(R.atk * mult));
+      var wasUlt = R.ult; R.ult = false;
+      R.mon.hp -= dmg;
+      anim($("#heroWrap"), "attack");
+      setTimeout(function () { anim($("#monWrap"), "hit"); }, 180);
+      fx((crit ? "暴擊！" : "") + (wasUlt ? "必殺！" : "") + "-" + dmg, crit || wasUlt ? "crit" : "dmg");
+      if (wasUlt) anim($("#arenaFlash") || $(".arena"), "ultflash");
+      if (res.familiarNow) toast("🌟 第 " + q.num + " 題已熟悉！", "good");
+      if (res.wasRevenge) toast("⚔️ 復仇成功！獎勵 ×2", "good");
+      updateHud();
+      setTimeout(function () {
+        if (R.mon.hp <= 0) killMonster(); else nextQuestionSameMonster();
+      }, 750);
+    } else {
+      R.combo = 0;
+      if (!Q.intro) {
+        R.wrong++;
+        if (R.wrongNums.indexOf(q.num) < 0) R.wrongNums.push(q.num);
+      }
+      var blocked = false, dmgTaken = 0;
+      if (Q.intro) { /* 第一次（剛看過情報卡）答錯不扣血 */ }
+      else if (R.shield > 0) { R.shield--; blocked = true; }
+      else { dmgTaken = R.mon.atk; R.hp -= dmgTaken; }
+      anim($("#monWrap"), "attack-l");
+      setTimeout(function () {
+        anim($("#heroWrap"), "hurt");
+        if (blocked) fx("護盾抵擋！", "shield");
+        else if (dmgTaken) fx("-" + dmgTaken, "hurt");
+        updateHud();
+      }, 200);
+      setTimeout(function () { reveal(q, k, Q.intro, blocked); }, 650);
+    }
+  }
+
+  // 答錯：先顯示正解，強制停留後才能繼續；3–5 題後會由復仇怪重考
+  function reveal(q, k, intro, blocked) {
+    var ans = q.answer - 1;
+    var m = modal(
+      '<div class="reveal-head">' + (k < 0 ? "⏰ 時間到！" : "❌ 答錯了") + "</div>" +
+      '<div class="intro-q"><small>第 ' + q.num + " 題</small>" + stemHTML(q) + "</div>" +
+      (k >= 0 && !q.image ? '<div class="your">你選的：（' + (k + 1) + "）" + esc(q.options[k]) + "</div>" : k >= 0 ? '<div class="your">你選的：（' + (k + 1) + "）</div>" : "") +
+      '<div class="intro-a">正解：<b>（' + q.answer + "）" + (q.image ? "" : esc(q.options[ans])) + "</b></div>" +
+      '<p class="intro-tip">' + (intro ? "這次不扣血，等一下牠還會再來考你！" : "這題會在 3～5 題後變成「復仇怪」回來，答對可拿雙倍獎勵！") + "</p>" +
+      '<button class="btn big" data-a="ok" disabled>記住了</button>', "reveal");
+    var btn = $("[data-a=ok]", m.el);
+    setTimeout(function () { btn.disabled = false; }, C.REVEAL_MIN_MS);
+    btn.addEventListener("click", function () {
+      m.close();
+      if (R.hp <= 0) return endRun("失敗");
+      nextQuestionSameMonster();
+    });
+  }
+
+  function killMonster() {
+    var d = R.d, mon = R.mon;
+    var g = mon.boss ? 30 + 10 * d : 5 + 2 * d;
+    var comboBonus = R.combo >= 5 ? 1.2 : 1;
+    g = Math.round(g * R.goldMul * comboBonus * (mon.double ? 2 : 1));
+    var stones = mon.boss ? 2 + Math.floor(d / 3) : (Math.random() < 0.2 + R.luck ? 1 : 0);
+    if (mon.double) stones *= 2;
+    R.gold += g; R.stones += stones;
+    if (R.regen) R.hp = Math.min(R.maxHp, R.hp + R.regen);
+    anim($("#monWrap"), "die");
+    fx("+" + g + " 🪙" + (stones ? "  +" + stones + " 💎" : ""), "loot");
+    updateHud();
+    setTimeout(function () {
+      if (mon.boss) return winRun();
+      R.idx++;
+      updateHud();
+      if (R.idx % C.BUFF_EVERY === 0 && R.idx < C.MINIONS_PER_STAGE) chooseBuff(spawn);
+      else if (R.idx === C.MINIONS_PER_STAGE) { toast("👑 Boss 登場！", "boss"); spawn(); }
+      else spawn();
+    }, 900);
+  }
+
+  function chooseBuff(done) {
+    var opts = shuffle(BUFFS.slice()).slice(0, 3);
+    var m = modal('<div class="buff-head">✨ 選擇一個本關祝福</div><div class="buffs">' +
+      opts.map(function (b, i) { return '<button class="buff" data-i="' + i + '"><b>' + esc(b.name) + "</b><span>" + esc(b.desc) + "</span></button>"; }).join("") +
+      "</div>", "buff-modal");
+    $all(".buff", m.el).forEach(function (b) {
+      b.addEventListener("click", function () {
+        opts[+b.getAttribute("data-i")].apply();
+        m.close(); updateHud(); done();
+      });
+    });
+  }
+
+  function winRun() {
+    App.save.dun[R.d] = App.save.dun[R.d] || {};
+    var first = !App.save.dun[R.d].boss;
+    App.save.dun[R.d].boss = 1;
+    var item = I.rollChest(App.save, R.luck);
+    App.save.tot.chests = (App.save.tot.chests || 0) + 1;
+    openChest(item, function () { endRun("通關", first); });
+  }
+
+  function openChest(item, done) {
+    var rar = I.RARITY[item.r];
+    var m = modal('<div class="chest-stage"><div class="chest-box shake">' + Art.chest(null) + '</div><p>Boss 掉落了寶箱！</p><button class="btn big" data-a="open">打開寶箱</button></div>', "chest-modal");
+    $("[data-a=open]", m.el).addEventListener("click", function () {
+      var stage = $(".chest-stage", m.el);
+      stage.classList.add("opening", "r" + item.r);
+      stage.innerHTML = '<div class="rays r' + item.r + '"></div><div class="chest-box">' + Art.chest(item.r) + "</div>";
+      setTimeout(function () {
+        stage.innerHTML = '<div class="rays r' + item.r + '"></div>' +
+          '<div class="loot-item r' + item.r + '">' + Art.itemIcon(item) + "</div>" +
+          '<div class="rarity r' + item.r + '">' + (item.r === 3 ? "✨ 傳說 ✨" : rar.name) + "</div>" +
+          '<h3 style="color:' + rar.color + '">' + esc(item.name) + "</h3>" +
+          "<p class=\"slot\">" + I.SLOTS[item.slot].icon + " " + I.SLOTS[item.slot].name + "</p>" +
+          '<ul class="desc">' + I.describe(item).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" +
+          '<div class="row"><button class="btn ghost" data-a="keep">收進背包</button><button class="btn" data-a="equip">立即裝備</button></div>';
+        if (item.r === 3) confetti(stage);
+        App.save.inv.push(item);
+        $all("[data-a]", stage).forEach(function (b) {
+          b.addEventListener("click", function () {
+            if (b.getAttribute("data-a") === "equip") App.save.eq[item.slot] = item.id;
+            m.close(); done();
+          });
+        });
+      }, 900);
+    });
+  }
+
+  function confetti(root) {
+    var colors = ["#ffd43b", "#ff6b6b", "#74c0fc", "#b197fc", "#63e6be"];
+    for (var k = 0; k < 40; k++) {
+      var p = document.createElement("i");
+      p.className = "confetti";
+      p.style.left = rint(0, 100) + "%";
+      p.style.background = colors[k % colors.length];
+      p.style.animationDelay = (Math.random() * 0.6) + "s";
+      root.appendChild(p);
+    }
+  }
+
+  function endRun(result, firstClear) {
+    clearInterval(R.timer);
+    var L = App.learn, s = App.save;
+    var gold = result === "失敗" ? Math.round(R.gold / 2) : result === "撤退" ? Math.round(R.gold * 0.8) : R.gold;
+    s.gold += gold; s.stones += R.stones;
+    s.tot.runs++;
+    var fs = L.stats(R.d), ts = L.totalStats();
+    var answered = R.correct + R.wrong;
+    var run = {
+      dungeon: R.d + 1, result: result, correct: R.correct, wrong: R.wrong,
+      accuracy: answered ? Math.round(R.correct / answered * 100) : 0,
+      floorMastery: Math.round(fs.mastery * 100), totalMastery: Math.round(ts.mastery * 100),
+      familiar: ts.familiar, learned: R.learned, seconds: Math.round((Date.now() - R.start) / 1000),
+      wrongNums: R.wrongNums.join(",")
+    };
+    persist(run);
+    var unlockedNext = R.d + 1 < L.dungeonCount() && L.isUnlocked(R.d + 1);
+    var m = modal(
+      '<div class="result-head ' + (result === "通關" ? "win" : "lose") + '">' + (result === "通關" ? "🎉 通關！" : result === "失敗" ? "💫 勇者倒下了" : "🏃 撤退") + "</div>" +
+      '<div class="result-grid">' +
+      "<div><b>" + R.correct + "</b><small>答對</small></div><div><b>" + R.wrong + "</b><small>答錯</small></div>" +
+      "<div><b>" + run.accuracy + "%</b><small>正確率</small></div><div><b>" + R.learned + "</b><small>新學題目</small></div></div>" +
+      "<p>本層熟悉度 <b>" + fs.familiar + " / " + fs.total + "</b>（" + run.floorMastery + "%）</p>" +
+      '<div class="bar"><i style="width:' + run.floorMastery + '%"></i></div>' +
+      "<p>獲得 🪙 " + gold + (result === "失敗" ? "（倒下只拿一半）" : result === "撤退" ? "（撤退拿 8 成）" : "") + "　💎 " + R.stones + "</p>" +
+      (unlockedNext && firstClear !== undefined && L.stats(R.d).mastery >= C.UNLOCK_MASTERY ? '<p class="good">🔓 第 ' + (R.d + 2) + " 層已解鎖！</p>" : "") +
+      (result === "通關" && fs.mastery < C.UNLOCK_MASTERY ? '<p class="hint-line">本層熟悉度達 ' + pct(C.UNLOCK_MASTERY) + " 才能解鎖下一層，再刷一次吧！</p>" : "") +
+      (R.wrongNums.length ? '<p class="hint-line">這局答錯的題號：' + R.wrongNums.join("、") + "（可到錯題本複習）</p>" : "") +
+      '<div class="row"><button class="btn ghost" data-a="home">回基地</button><button class="btn" data-a="again">再挑戰這層</button></div>', "result");
+    $all("[data-a]", m.el).forEach(function (b) {
+      b.addEventListener("click", function () {
+        m.close();
+        if (b.getAttribute("data-a") === "again") startRun(R.d); else renderHome();
+      });
+    });
+  }
+
+  // ───────── 背包 ─────────
+  function itemRow(it, extra) {
+    var eqd = App.save.eq[it.slot] === it.id;
+    return '<button class="item r' + it.r + (eqd ? " equipped" : "") + '" data-item="' + it.id + '">' +
+      '<span class="icon">' + Art.itemIcon(it) + "</span>" +
+      '<span class="info"><b>' + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</b><small>" + I.SLOTS[it.slot].name + "・" + I.RARITY[it.r].name + (eqd ? "・裝備中" : "") + "</small>" +
+      (extra || "") + "</span></button>";
+  }
+  function sortedInv() {
+    var order = Object.keys(I.SLOTS);
+    return App.save.inv.slice().sort(function (a, b) {
+      var ea = App.save.eq[a.slot] === a.id ? 0 : 1, eb = App.save.eq[b.slot] === b.id ? 0 : 1;
+      return ea - eb || order.indexOf(a.slot) - order.indexOf(b.slot) || b.r - a.r || b.lv - a.lv;
+    });
+  }
+
+  function renderBag() {
+    var slots = Object.keys(I.SLOTS).map(function (slot) {
+      var it = equipped(slot);
+      return '<div class="slot-box ' + (it ? "r" + it.r : "") + '"><small>' + I.SLOTS[slot].icon + " " + I.SLOTS[slot].name + "</small>" +
+        (it ? Art.itemIcon(it) + "<b>" + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</b>" : "<b class=\"empty\">未裝備</b>") + "</div>";
+    }).join("");
+    var st = playerStats();
+    $("#bag").innerHTML = topBar("背包與裝備", true) +
+      '<div class="bag-top"><div class="hero-mid">' + Art.hero(heroEq()) + '</div><div class="slots">' + slots + "</div></div>" +
+      '<div class="stat-line">❤️ ' + st.hp + "　⚔️ " + st.atk + "　💥 " + pct(st.crit) + "　⏱️ " + st.time + "秒" +
+      (st.shield ? "　🫧 護盾 " + st.shield : "") + (st.fifty ? "　✂️ " + st.fifty : "") + (st.hint ? "　💡 " + st.hint : "") + "</div>" +
+      '<h3 class="sec">全部裝備（' + App.save.inv.length + "）</h3>" +
+      '<div class="items">' + sortedInv().map(function (it) { return itemRow(it); }).join("") + "</div>";
+    bindNav($("#bag"));
+    $all("[data-item]", $("#bag")).forEach(function (b) {
+      b.addEventListener("click", function () { itemDetail(b.getAttribute("data-item"), renderBag); });
+    });
+    show("bag");
+  }
+
+  function findItem(id) { return App.save.inv.filter(function (x) { return x.id === id; })[0]; }
+
+  function itemDetail(id, back) {
+    var it = findItem(id); if (!it) return;
+    var eqd = App.save.eq[it.slot] === it.id;
+    var m = modal('<div class="detail r' + it.r + '">' + Art.itemIcon(it) + "<h3 style=\"color:" + I.RARITY[it.r].color + '">' + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</h3>" +
+      "<p>" + I.SLOTS[it.slot].name + "・" + I.RARITY[it.r].name + "</p><ul class=\"desc\">" +
+      I.describe(it).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
+      '<div class="row wrap"><button class="btn ghost" data-a="close">關閉</button>' +
+      (eqd ? '<button class="btn ghost" data-a="unequip">卸下</button>' : '<button class="btn" data-a="equip">裝備</button>') +
+      (eqd ? "" : '<button class="btn danger" data-a="salvage">分解 +' + I.salvageValue(it) + " 💎</button>") + "</div>");
+    $all("[data-a]", m.el).forEach(function (b) {
+      b.addEventListener("click", function () {
+        var a = b.getAttribute("data-a");
+        if (a === "equip") { App.save.eq[it.slot] = it.id; toast("已裝備 " + it.name); }
+        if (a === "unequip") { delete App.save.eq[it.slot]; }
+        if (a === "salvage") {
+          App.save.stones += I.salvageValue(it);
+          App.save.inv = App.save.inv.filter(function (x) { return x.id !== it.id; });
+          toast("分解獲得 " + I.salvageValue(it) + " 💎");
+        }
+        m.close();
+        if (a !== "close") persist();
+        back();
+      });
+    });
+  }
+
+  // ───────── 鐵匠鋪 ─────────
+  function renderSmith() {
+    var s = App.save, maxLv = I.maxLevel(s.smith);
+    var canUp = s.smith < I.SMITH_MAX, cost = I.smithCost(s.smith);
+    var list = sortedInv().map(function (it) {
+      var c = I.upgradeCost(it), full = it.lv >= maxLv;
+      return '<div class="smith-row">' + itemRow(it) +
+        '<button class="btn small" data-up="' + it.id + '"' + (full || s.gold < c.gold || s.stones < c.stones ? " disabled" : "") + ">" +
+        (full ? "已達上限 +" + maxLv : "強化 +" + (it.lv + 1) + "<small>🪙" + c.gold + " 💎" + c.stones + "</small>") + "</button></div>";
+    }).join("");
+    $("#smith").innerHTML = topBar("鐵匠鋪", true) +
+      '<div class="smith-head"><div class="anvil">🔨</div><div><h3>鐵匠鋪 Lv.' + s.smith + "</h3><p>強化上限 +" + maxLv + "，每 +1 提升裝備數值 10%。</p>" +
+      (canUp ? '<button class="btn" id="btnSmithUp"' + (s.gold < cost ? " disabled" : "") + ">升級鐵匠鋪（🪙 " + cost + "）</button>" : "<p>已是最高等級</p>") +
+      "</div></div>" +
+      '<p class="hint-line">金幣和鍛造石靠答題賺取。重刷已通關的樓層也能賺，順便複習！</p>' +
+      '<div class="items">' + list + "</div>";
+    bindNav($("#smith"));
+    if (canUp) $("#btnSmithUp").addEventListener("click", function () {
+      if (s.gold < cost) return;
+      s.gold -= cost; s.smith++; persist(); toast("鐵匠鋪升級到 Lv." + s.smith + "！", "good"); renderSmith();
+    });
+    $all("[data-up]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var it = findItem(b.getAttribute("data-up")), c = I.upgradeCost(it);
+        if (s.gold < c.gold || s.stones < c.stones) return;
+        s.gold -= c.gold; s.stones -= c.stones; it.lv++;
+        persist(); toast("🔨 " + it.name + " 強化到 +" + it.lv + "！", "good"); renderSmith();
+      });
+    });
+    $all("[data-item]", $("#smith")).forEach(function (b) {
+      b.addEventListener("click", function () { itemDetail(b.getAttribute("data-item"), renderSmith); });
+    });
+    show("smith");
+  }
+
+  // ───────── 修練 ─────────
+  var ABIL = [
+    { k: "hp", name: "體力", icon: "❤️", desc: "生命 +10" },
+    { k: "atk", name: "力量", icon: "⚔️", desc: "攻擊 +2" },
+    { k: "time", name: "專注", icon: "⏱️", desc: "作答時間 +1 秒" }
+  ];
+  var ABIL_MAX = { hp: 20, atk: 20, time: 10 };
+  function abilCost(lv) { return Math.round(40 * Math.pow(lv + 1, 1.4)); }
+  function renderTrain() {
+    var s = App.save;
+    $("#train").innerHTML = topBar("勇者修練", true) + '<p class="hint-line">用金幣提升基礎能力。能力再強，答錯一樣無法攻擊喔！</p>' +
+      '<div class="abils">' + ABIL.map(function (a) {
+        var lv = s.abil[a.k], c = abilCost(lv), max = lv >= ABIL_MAX[a.k];
+        return '<div class="abil"><span class="aicon">' + a.icon + "</span><div><b>" + a.name + " Lv." + lv + "</b><small>每級 " + a.desc + "（上限 " + ABIL_MAX[a.k] + " 級）</small></div>" +
+          '<button class="btn small" data-ab="' + a.k + '"' + (max || s.gold < c ? " disabled" : "") + ">" + (max ? "已滿級" : "🪙 " + c) + "</button></div>";
+      }).join("") + "</div>";
+    bindNav($("#train"));
+    $all("[data-ab]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var k = b.getAttribute("data-ab"), c = abilCost(s.abil[k]);
+        if (s.gold < c || s.abil[k] >= ABIL_MAX[k]) return;
+        s.gold -= c; s.abil[k]++; persist(); renderTrain();
+      });
+    });
+    show("train");
+  }
+
+  // ───────── 學習紀錄・錯題本 ─────────
+  function renderRecord(filter) {
+    filter = filter || "weak";
+    var L = App.learn, ts = L.totalStats(), html = "";
+    for (var d = 0; d < L.dungeonCount(); d++) {
+      var s = L.stats(d), nums = L.dungeonNums(d);
+      html += '<div class="rec-floor"><span>第 ' + (d + 1) + " 層（題 " + nums[0] + "–" + nums[nums.length - 1] + "）</span>" +
+        '<div class="bar sm"><i style="width:' + pct(s.mastery) + '"></i></div><small>熟悉 ' + s.familiar + "/" + s.total + "</small></div>";
+    }
+    var wl = L.wrongList().filter(function (n) { return filter === "all" || !L.isFamiliar(n); });
+    var wrongs = wl.map(function (n) {
+      var q = L.byNum[n], st = L.st(n);
+      return '<div class="wq"><div class="wq-head"><b>第 ' + n + " 題</b><small>答錯 " + st[3] + " 次・答對 " + st[4] + " 次・" + (L.isFamiliar(n) ? "已熟悉" : "尚未熟悉") + "</small></div>" +
+        '<div class="wq-q">' + stemHTML(q) + "</div>" +
+        '<div class="wq-a">正解：（' + q.answer + "）" + (q.image ? "" : esc(q.options[q.answer - 1])) + "</div></div>";
+    }).join("");
+    $("#record").innerHTML = topBar("學習紀錄", true) +
+      '<div class="progress-card"><p>全題庫熟悉 <b>' + ts.familiar + "</b> / " + ts.total + " 題・已學 " + ts.introduced + " 題・累計答對 " + App.save.tot.c + " 次、答錯 " + App.save.tot.w + " 次</p>" +
+      '<div class="bar"><i style="width:' + pct(ts.mastery) + '"></i></div></div>' +
+      '<div class="rec-floors">' + html + "</div>" +
+      '<h3 class="sec">📕 錯題本</h3><div class="row"><button class="btn small ' + (filter === "weak" ? "" : "ghost") + '" data-f="weak">尚未熟悉</button><button class="btn small ' + (filter === "all" ? "" : "ghost") + '" data-f="all">全部答錯過的</button></div>' +
+      '<div class="wlist">' + (wrongs || '<p class="hint-line">目前沒有' + (filter === "weak" ? "尚未熟悉的" : "") + "錯題，太棒了！</p>") + "</div>";
+    bindNav($("#record"));
+    $all("[data-f]").forEach(function (b) { b.addEventListener("click", function () { renderRecord(b.getAttribute("data-f")); }); });
+    show("record");
+  }
+
+  var NAV = { home: renderHome, tower: renderTower, bag: renderBag, smith: renderSmith, train: renderTrain, record: renderRecord };
+
+  // 離開頁面前盡量補傳
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden" && App.sid) Api.flush(App.sid);
+  });
+
+  document.addEventListener("DOMContentLoaded", function () { renderLogin(); });
+})();
