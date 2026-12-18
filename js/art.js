@@ -145,11 +145,14 @@
   // kind: practice/new/revenge/review；boss: 是否為 Boss
   function monster(bankId, seed, kind, boss, mood) {
     var shapes = THEMES[bankId] || ["blob", "gear", "pudding", "nut"];
-    var shape = shapes[seed % shapes.length];
-    var c = kind === "revenge" ? "#ff6b6b" : kind === "review" ? "#a5b4c3" : PALETTE[seed % PALETTE.length];
+    var shape = kind === "golden" ? "blob" : shapes[seed % shapes.length];
+    var c = kind === "golden" ? "#ffd43b" : kind === "revenge" ? "#ff6b6b" : kind === "review" ? "#a5b4c3" : PALETTE[seed % PALETTE.length];
     if (boss) c = PALETTE[(seed + 3) % PALETTE.length];
     var d = shade(c);
     var aura = "";
+    if (kind === "golden") aura = '<g fill="#fff3bf">' + [[10, 20], [108, 30], [18, 90], [104, 96], [60, -2]].map(function (p, i) {
+      return '<path d="M' + p[0] + ' ' + (p[1] - 8) + ' L' + (p[0] + 3) + ' ' + (p[1] - 2) + ' L' + (p[0] + 9) + ' ' + p[1] + ' L' + (p[0] + 3) + ' ' + (p[1] + 2) + ' L' + p[0] + ' ' + (p[1] + 8) + ' L' + (p[0] - 3) + ' ' + (p[1] + 2) + ' L' + (p[0] - 9) + ' ' + p[1] + ' L' + (p[0] - 3) + ' ' + (p[1] - 2) + 'Z"><animate attributeName="opacity" values="1;.2;1" dur="' + (0.6 + i * 0.15) + 's" repeatCount="indefinite"/></path>';
+    }).join("") + "</g>";
     if (kind === "revenge") aura = '<ellipse cx="60" cy="68" rx="58" ry="56" fill="#ff0000" opacity=".18"><animate attributeName="rx" values="54;60;54" dur=".8s" repeatCount="indefinite"/></ellipse>';
     var crown = boss ? '<path d="M38 26 L42 4 L52 18 L60 0 L68 18 L78 4 L82 26 Z" fill="#ffd43b" stroke="#e67700" stroke-width="2.5"/><circle cx="60" cy="12" r="3.5" fill="#e03131"/>' : "";
     var faceY = shape === "onigiri" ? 70 : shape === "bolt" ? 58 : 68;

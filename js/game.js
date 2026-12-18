@@ -124,10 +124,12 @@
     var banks = (window.BANK_MANIFEST || []).map(function (m) {
       return '<button class="btn ghost small" data-demo="' + esc(m.id) + '">' + esc(m.name) + "（" + m.count + " 題）</button>";
     }).join("");
+    var bg = World.asset("title");
     $("#login").innerHTML =
-      '<div class="login-card">' +
+      '<div class="title-bg">' + (bg ? '<img src="' + bg + '" alt="">' : World.titleSVG()) + "</div>" +
+      '<div class="title-logo"><h1>勇者闖關</h1><p>背誦 RPG</p></div>' +
+      '<div class="login-card glass">' +
       '<div class="logo-hero">' + Art.hero({ weapon: 3, armor: 2, helmet: 1, pet: 3 }) + "</div>" +
-      '<h1 class="title">勇者闖關<span>背誦 RPG</span></h1>' +
       '<p class="sub">答對就能攻擊，記住答案才是最強的裝備！</p>' +
       '<label class="lbl" for="sid">輸入班級座號（例：80105）</label>' +
       '<input id="sid" class="sid-input" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" placeholder="班級 3 碼＋座號 2 碼">' +
@@ -141,6 +143,7 @@
     $all("[data-demo]").forEach(function (b) {
       b.addEventListener("click", function () { startDemo(b.getAttribute("data-demo")); });
     });
+    Sound.music("town");
     show("login");
   }
 
@@ -230,30 +233,65 @@
     bindNav($("#home"));
     $("#btnLogout").addEventListener("click", logout);
     setSync(App.demo ? "demo" : App.sync || "saved");
+    Sound.music("town");
     show("home");
   }
 
-  // ───────── 闖關塔 ─────────
-  function renderTower() {
-    var L = App.learn, html = "";
-    for (var d = 0; d < L.dungeonCount(); d++) {
-      var s = L.stats(d), nums = L.dungeonNums(d), un = L.isUnlocked(d), boss = L.bossBeaten(d);
-      var state = !un ? "locked" : (boss && s.mastery >= C.UNLOCK_MASTERY ? "clear" : "open");
-      var need = !un ? "需第 " + d + " 層熟悉 " + pct(C.UNLOCK_MASTERY) + " 並打倒 Boss" :
-        state === "clear" ? "已制霸！可重刷複習、農裝備" : (boss ? "Boss 已倒，熟悉度達 " + pct(C.UNLOCK_MASTERY) + " 解鎖下一層" : "打倒 Boss 並熟悉 " + pct(C.UNLOCK_MASTERY) + " 解鎖下一層");
-      html += '<button class="floor ' + state + '" ' + (un ? 'data-floor="' + d + '"' : "disabled") + ">" +
-        '<div class="floor-mon">' + Art.monster(App.bank.id, d, "practice", true) + "</div>" +
-        '<div class="floor-info"><b>第 ' + (d + 1) + " 層</b><small>題 " + nums[0] + "–" + nums[nums.length - 1] + "</small>" +
-        '<div class="bar sm"><i style="width:' + pct(s.mastery) + '"></i></div>' +
-        "<small>熟悉 " + s.familiar + "/" + s.total + "・已學 " + s.introduced + "/" + s.total + "</small>" +
-        '<small class="need">' + (state === "locked" ? "🔒 " : state === "clear" ? "👑 " : "") + need + "</small></div></button>";
+  // ───────── 世界地圖 ─────────
+  function floorState(d) {
+    var L = App.learn, s = L.stats(d), un = L.isUnlocked(d), boss = L.bossBeaten(d);
+    var state = !un ? "locked" : (boss && s.mastery >= C.UNLOCK_MASTERY ? "clear" : "open");
+    var need = !un ? "需第 " + d + " 層熟悉 " + pct(C.UNLOCK_MASTERY) + " 並打倒 Boss" :
+      state === "clear" ? "已制霸！可重刷複習、農裝備" : (boss ? "Boss 已倒，熟悉度達 " + pct(C.UNLOCK_MASTERY) + " 解鎖下一層" : "打倒 Boss 並熟悉 " + pct(C.UNLOCK_MASTERY) + " 解鎖下一層");
+    return { s: s, state: state, need: need };
+  }
+  function starStr(m) {
+    var n = m >= 1 ? 3 : m >= C.UNLOCK_MASTERY ? 2 : m >= 0.4 ? 1 : 0;
+    return "★★★".slice(0, n) + "☆☆☆".slice(0, 3 - n);
+  }
+
+  function renderTower(selRegion) {
+    var L = App.learn, n = L.dungeonCount(), T = World.theme(App.bank.id), rr = World.regionRanges(n);
+    var cur = L.highestUnlocked(), curRegion = World.regionOf(cur, n);
+    if (selRegion == null) selRegion = App.mapRegion != null ? App.mapRegion : curRegion;
+    App.mapRegion = selRegion;
+    var mapImg = World.asset("map-" + App.bank.id);
+    var nodes = T.regions.map(function (r, i) {
+      var a = rr[i][0], b = rr[i][1];
+      if (a > b) return "";
+      var unlocked = L.isUnlocked(a), fam = 0, tot = 0, allClear = true;
+      for (var d = a; d <= b; d++) { var fs = floorState(d); fam += fs.s.familiar; tot += fs.s.total; if (fs.state !== "clear") allClear = false; }
+      var st = !unlocked ? "locked" : allClear ? "clear" : i === curRegion ? "current" : "open";
+      var badge = st === "locked" ? "🔒 尚未解鎖" : st === "clear" ? "👑 已制霸" : st === "current" ? "◆ 目前關卡" : "可挑戰";
+      return '<button class="map-node ' + st + (i === selRegion ? " sel" : "") + (r.pos[0] > 62 ? " flip" : "") + '" data-region="' + i + '" style="left:' + r.pos[0] + "%;top:" + r.pos[1] + "%;--rc:" + r.color + '">' +
+        '<span class="pin">' + (st === "locked" ? "🔒" : r.icon) + "</span>" +
+        '<span class="chip"><small>' + badge + "</small><b>" + esc(r.name) + "</b><i>第 " + (a + 1) + "–" + (b + 1) + " 層・" + (tot ? Math.round(fam / tot * 100) : 0) + "%</i></span></button>";
+    }).join("");
+    var hp = T.regions[curRegion].pos;
+    var heroMark = '<div class="map-hero' + (hp[0] > 62 ? " flip" : "") + '" style="left:' + hp[0] + "%;top:" + hp[1] + '%">' + Art.hero(heroEq()) + "</div>";
+    var R0 = T.regions[selRegion], a0 = rr[selRegion][0], b0 = rr[selRegion][1], floors = "";
+    for (var d = a0; d <= b0; d++) {
+      var f = floorState(d), nums = L.dungeonNums(d);
+      floors += '<button class="floor ' + f.state + '" ' + (f.state !== "locked" ? 'data-floor="' + d + '"' : "disabled") + ">" +
+        '<div class="floor-num" style="--rc:' + R0.color + '">' + (d + 1) + "<small>層</small></div>" +
+        '<div class="floor-info"><b>' + esc(R0.name) + " 第 " + (d + 1) + " 層" + ' <span class="fstars">' + starStr(f.s.mastery) + "</span></b><small>題 " + nums[0] + "–" + nums[nums.length - 1] + "</small>" +
+        '<div class="bar sm"><i style="width:' + pct(f.s.mastery) + '"></i></div>' +
+        "<small>熟悉 " + f.s.familiar + "/" + f.s.total + "・已學 " + f.s.introduced + "/" + f.s.total + "</small>" +
+        '<small class="need">' + (f.state === "locked" ? "🔒 " : f.state === "clear" ? "👑 " : d === cur ? "⚔️ " : "") + f.need + "</small></div></button>";
     }
-    $("#tower").innerHTML = topBar("選擇樓層", true) + '<p class="hint-line">每層 ' + C.MINIONS_PER_STAGE + " 隻小怪＋1 隻 Boss。新題目一次只開放 " + C.BATCH_SIZE + " 題，連續答對 " + C.FAMILIAR_STREAK + " 次才算熟悉，熟悉了才會出新題。</p>" +
-      '<div class="floors">' + html + "</div>";
+    $("#tower").innerHTML = topBar("世界地圖", true) +
+      '<div class="worldmap">' + (mapImg ? '<img class="map-img" src="' + mapImg + '" alt="">' : World.mapSVG(App.bank.id)) + nodes + heroMark + "</div>" +
+      '<div class="region-head" style="--rc:' + R0.color + '"><span>' + R0.icon + "</span><b>" + esc(R0.name) + "</b><small>第 " + (a0 + 1) + "–" + (b0 + 1) + " 層</small></div>" +
+      '<div class="floors">' + floors + "</div>" +
+      '<p class="hint-line">每層 ' + C.MINIONS_PER_STAGE + " 隻小怪＋1 隻 Boss。新題目一次只開放 " + C.BATCH_SIZE + " 題，連續答對 " + C.FAMILIAR_STREAK + " 次才算熟悉，熟悉了才會出新題。★ 代表熟悉度：40%／80%／100%。</p>";
     bindNav($("#tower"));
+    $all("[data-region]").forEach(function (b) {
+      b.addEventListener("click", function () { Sound.sfx("select"); renderTower(+b.getAttribute("data-region")); });
+    });
     $all("[data-floor]").forEach(function (b) {
       b.addEventListener("click", function () { startRun(+b.getAttribute("data-floor")); });
     });
+    Sound.music("town");
     show("tower");
   }
 
@@ -278,7 +316,8 @@
       shield: st.shield, fifty: st.fifty, hint: st.hint, goldMul: 1 + st.gold, luck: st.luck, regen: st.regen,
       comboPlus: st.comboPlus, combo: 0, energy: 0, ult: false,
       correct: 0, wrong: 0, wrongNums: [], gold: 0, stones: 0, learned: 0, start: Date.now(),
-      mon: null, q: null, timer: null, locked: false
+      mon: null, q: null, timer: null, locked: false,
+      region: World.regionOf(d, App.learn.dungeonCount())
     };
     renderBattleShell();
     spawn();
@@ -288,8 +327,8 @@
     $("#battle").innerHTML =
       '<div class="bhead"><button class="btn ghost small" id="btnQuit">撤退</button>' +
       '<span class="stage" id="stage"></span><span class="wallet"><b class="gold" id="runGold">🪙 0</b></span></div>' +
-      '<div class="arena">' +
-      '<div class="side mon-side"><div class="mon-name" id="monName"></div><div class="hpbar mon"><i id="monHp"></i></div><div class="mon-wrap" id="monWrap"></div></div>' +
+      '<div class="arena" style="background:' + World.battleBg(App.bank.id, R.region) + '">' +
+      '<div class="side mon-side"><div class="mon-name" id="monName"></div><div class="hpbar mon"><i id="monHp"></i></div><div class="mon-shield" id="monShield"></div><div class="bubble" id="bubble"></div><div class="mon-wrap" id="monWrap"></div></div>' +
       '<div class="side hero-side"><div class="hero-wrap" id="heroWrap">' + Art.hero(heroEq()) + '</div><div class="hpbar hero"><i id="heroHp"></i><span id="heroHpTxt"></span></div>' +
       '<div class="badges"><span id="comboTxt" class="combo"></span><span id="shieldTxt"></span></div></div>' +
       '<div id="fx" class="fx"></div></div>' +
@@ -304,6 +343,7 @@
     });
     $("#btnFifty").addEventListener("click", function () { useRemove("fifty"); });
     $("#btnHint").addEventListener("click", useHint);
+    Sound.music("battle");
     show("battle");
   }
 
@@ -315,7 +355,16 @@
     $("#runGold").textContent = "🪙 " + R.gold;
     $("#heroHp").style.width = pct(Math.max(0, R.hp) / R.maxHp);
     $("#heroHpTxt").textContent = Math.max(0, R.hp) + " / " + R.maxHp;
-    if (R.mon) $("#monHp").style.width = pct(Math.max(0, R.mon.hp) / R.mon.maxHp);
+    if (R.mon) {
+      $("#monHp").style.width = pct(Math.max(0, R.mon.hp) / R.mon.maxHp);
+      var sh = "";
+      if (R.mon.boss) {
+        if (R.mon.broken) sh = '<span class="broken">💥 護盾已破・傷害 ×2</span>';
+        else { for (var j = 0; j < C.BOSS_SHIELD; j++) sh += j < R.mon.shield ? "🛡️" : "▫️"; sh = "<span>護盾 " + sh + "</span>"; }
+      }
+      $("#monShield").innerHTML = sh;
+      $("#monWrap").classList.toggle("rage", !!R.mon.rage);
+    }
     $("#comboTxt").textContent = R.combo >= 2 ? R.combo + " 連擊！" : "";
     $("#comboTxt").className = "combo" + (R.combo >= 5 ? " hot" : "");
     $("#shieldTxt").textContent = R.shield > 0 ? "🫧 護盾 ×" + R.shield : "";
@@ -332,24 +381,72 @@
     $("#btnFifty").style.display = R.fifty > 0 || playerStats().fifty > 0 ? "" : "none";
   }
 
+  var MON_NAMES = {
+    "01114": { mon: ["齒輪怪", "螺帽怪", "油汙史萊姆", "螺栓兵"], boss: ["齒輪巨像", "熔鐵巨人", "星鐵騎士王"] },
+    "04114": { mon: ["布丁怪", "咖啡杯精", "飯糰怪", "甜甜圈怪"], boss: ["魚市大廚", "蛋糕管家", "美食龍王"] },
+    _default: { mon: ["史萊姆", "齒輪怪", "布丁怪", "螺帽怪"], boss: ["草原霸主", "峽谷魔像", "王者巨龍"] }
+  };
+  var TAUNTS = {
+    practice: ["想過去？先答對再說！", "看我的厲害！", "你的背誦功力如何？", "嘿嘿，這題很難喔～"],
+    "new": ["我是新來的，先認識一下！", "記好我的弱點喔！", "第一次見面，請多指教！"],
+    revenge: ["我又回來了！這次記住了嗎？", "上次你答錯了吧？嘿嘿！", "復仇的時間到了！"],
+    review: ["好久不見，還記得我嗎？", "老朋友，再比一場！", "你還記得上次的答案嗎？"],
+    boss: ["竟敢闖進我的地盤！", "讓我看看你學會了多少！", "打倒我才能前進！"],
+    golden: ["抓得到我就給你寶藏～", "10 秒後我就溜走囉！", "閃閃發光的我，抓不到吧～"]
+  };
+  function monName(seed, boss, region) {
+    var N = MON_NAMES[App.bank.id] || MON_NAMES._default;
+    return boss ? N.boss[region] : N.mon[seed % 4];
+  }
+  function say(lines) {
+    var b = $("#bubble"); if (!b) return;
+    b.textContent = lines[rint(0, lines.length - 1)];
+    b.className = "bubble show";
+    clearTimeout(say._t);
+    say._t = setTimeout(function () { b.className = "bubble"; }, 2200);
+  }
+
+  // 有 Gemini 立繪就用圖，沒有就用程式畫的 Q 版怪
+  function monsterHTML(seed, kind, boss, region) {
+    var id = App.bank.id;
+    if (kind === "golden") return Art.monster(id, seed, kind, false);
+    var img = boss ? World.asset("boss-" + id + "-" + (region + 1)) : World.asset("mon-" + id + "-" + (seed % 4 + 1));
+    if (img) return '<img class="monster-img ' + kind + (boss ? " boss" : "") + '" src="' + img + '" alt="">';
+    return Art.monster(id, seed, kind, boss);
+  }
+
   function spawn() {
     var boss = R.idx >= C.MINIONS_PER_STAGE;
     var pick = App.learn.pick(R.d, { boss: boss });
     var d = R.d;
-    var hp = boss ? Math.round(C.BOSS_HP * (1 + 0.25 * d)) : C.MINION_HP + 2 * d;
+    // 金色史萊姆：只在練習/複習題出現（新題和復仇題不出現），限時 10 秒
+    var golden = !boss && (pick.kind === "practice" || pick.kind === "review") && Math.random() < C.GOLDEN_RATE;
+    var hp = boss ? Math.round(C.BOSS_HP * (1 + 0.25 * d)) : golden ? 1 : C.MINION_HP + 2 * d;
     R.mon = {
       boss: boss, hp: hp, maxHp: hp, atk: boss ? C.BOSS_ATK + 4 * d : C.MINION_ATK + 3 * d,
-      kind: pick.kind, seed: rint(0, 99), double: false
+      kind: golden ? "golden" : pick.kind, seed: rint(0, 99), double: false, golden: golden,
+      shield: boss ? C.BOSS_SHIELD : 0, broken: false, rage: false
     };
-    var name = boss ? "第 " + (d + 1) + " 層 Boss" :
-      pick.kind === "revenge" ? "復仇怪（答對獎勵 ×2）" : pick.kind === "review" ? "老對手（複習）" :
-      pick.kind === "new" ? "新怪物出現！" : "小怪 " + (R.idx + 1) + " / " + C.MINIONS_PER_STAGE;
-    $("#monName").textContent = name;
-    $("#monName").className = "mon-name " + pick.kind + (boss ? " boss" : "");
-    $("#monWrap").innerHTML = Art.monster(App.bank.id, R.mon.seed, pick.kind, boss);
+    var nm = golden ? "金色史萊姆" : monName(R.mon.seed, boss, R.region);
+    var tag = boss ? "Boss" : golden ? "限時 10 秒！" : pick.kind === "revenge" ? "復仇怪・獎勵 ×2" : pick.kind === "review" ? "老對手・複習" :
+      pick.kind === "new" ? "新怪物" : (R.idx + 1) + " / " + C.MINIONS_PER_STAGE;
+    $("#monName").innerHTML = esc(nm) + "<small>" + esc(tag) + "</small>";
+    $("#monName").className = "mon-name " + R.mon.kind + (boss ? " boss" : "");
+    $("#monWrap").innerHTML = monsterHTML(R.mon.seed, R.mon.kind, boss, R.region);
     $("#monWrap").className = "mon-wrap enter";
+    if (boss) { Sound.music("boss"); Sound.sfx("boss"); bossIntro(nm); }
+    if (golden) { Sound.sfx("legend"); toast("✨ 金色史萊姆出現！10 秒內答對就能抓到！", "good"); }
+    setTimeout(function () { say(TAUNTS[boss ? "boss" : R.mon.kind] || TAUNTS.practice); }, 350);
     updateHud();
     ask(pick);
+  }
+
+  function bossIntro(name) {
+    var o = document.createElement("div");
+    o.className = "boss-intro";
+    o.innerHTML = "<small>WARNING</small><b>" + esc(name) + "</b><i>Boss 有 🛡️ 護盾：連續答對 " + C.BOSS_SHIELD + " 題才能破盾，破盾後傷害 ×2</i>";
+    document.body.appendChild(o);
+    setTimeout(function () { o.remove(); }, 2300);
   }
 
   function nextQuestionSameMonster() {
@@ -421,10 +518,15 @@
 
   function startTimer() {
     clearInterval(R.timer);
-    var total = R.time * 1000, start = Date.now();
+    var total = (R.mon && R.mon.golden ? C.GOLDEN_TIME : R.time) * 1000, start = Date.now();
+    R.qStart = start; R.qTotal = total;
     var bar = $("#timerBar");
+    var lastSec = 99;
     R.timer = setInterval(function () {
       var left = Math.max(0, total - (Date.now() - start));
+      var sec = Math.ceil(left / 1000);
+      if (sec < lastSec && sec <= 5 && sec > 0) Sound.sfx("tick");
+      lastSec = sec;
       if (bar) { bar.style.width = (left / total * 100) + "%"; bar.classList.toggle("low", left < 5000); }
       if (left <= 0) { clearInterval(R.timer); if (!R.locked) answer(-1); }
     }, 100);
@@ -483,24 +585,61 @@
     App.save.tot[correct ? "c" : "w"]++;
     if (correct) {
       R.correct++;
+      var prevCombo = R.combo;
       R.combo += 1 + R.comboPlus;
       R.energy = Math.min(100, R.energy + 20);
       if (res.wasRevenge) R.mon.double = true;
+      var mon = R.mon;
+      // 速答評價：只算「學過的題目」，新題不計速度，避免鼓勵亂猜
+      var rate = null, speedMul = 1;
+      if (!Q.intro && Q.kind !== "new") {
+        var used = (Date.now() - R.qStart) / R.qTotal;
+        if (used <= C.PERFECT_AT) { rate = "PERFECT"; speedMul = 1.5; }
+        else if (used <= C.GREAT_AT) { rate = "GREAT"; speedMul = 1.2; }
+        else rate = "GOOD";
+      }
       var crit = Math.random() < R.crit;
-      var mult = R.atkMul * (1 + Math.min(R.combo, 10) * 0.05) * (crit ? 2 : 1) * (R.ult ? 3 : 1);
-      var dmg = Math.max(1, Math.round(R.atk * mult));
       var wasUlt = R.ult; R.ult = false;
-      R.mon.hp -= dmg;
+      var mult = R.atkMul * (1 + Math.min(R.combo, 10) * 0.05) * (crit ? 2 : 1) * (wasUlt ? 3 : 1) * speedMul;
+      // Boss 護盾：護盾在時只造成 30% 傷害，每答對一題削 1 格；破盾後傷害 ×2
+      var shieldMsg = "";
+      if (mon.boss && !mon.broken) {
+        mult *= 0.3; mon.shield--;
+        if (mon.shield <= 0) { mon.broken = true; shieldMsg = "break"; } else shieldMsg = "chip";
+      } else if (mon.boss && mon.broken) mult *= 2;
+      var dmg = Math.max(1, Math.round(R.atk * mult));
+      mon.hp -= dmg;
       anim($("#heroWrap"), "attack");
-      setTimeout(function () { anim($("#monWrap"), "hit"); }, 180);
+      Sound.sfx(wasUlt ? "ult" : crit ? "crit" : "hit");
+      if (wasUlt) ultCutIn();
+      setTimeout(function () { anim($("#monWrap"), "hit"); hurtFace(); }, 180);
       fx((crit ? "暴擊！" : "") + (wasUlt ? "必殺！" : "") + "-" + dmg, crit || wasUlt ? "crit" : "dmg");
-      if (wasUlt) anim($("#arenaFlash") || $(".arena"), "ultflash");
-      if (res.familiarNow) toast("🌟 第 " + q.num + " 題已熟悉！", "good");
-      if (res.wasRevenge) toast("⚔️ 復仇成功！獎勵 ×2", "good");
+      if (crit || wasUlt) anim($(".arena"), "shake");
+      if (rate) setTimeout(function () { rating(rate); }, 120);
+      if (R.combo >= 3) setTimeout(function () { comboPop(R.combo); }, 250);
+      if (shieldMsg === "break") setTimeout(function () { fx("💥 破盾！", "crit up"); Sound.sfx("crit"); anim($(".arena"), "shake"); }, 400);
+      else if (shieldMsg === "chip") setTimeout(function () { fx("🛡️ 護盾 -1", "shield-r"); }, 400);
+      // 寵物援護：連擊每跨過 5 的倍數
+      if (Math.floor(R.combo / 5) > Math.floor(prevCombo / 5) && mon.hp > 0) {
+        var pdmg = Math.max(1, Math.round(dmg * 0.5));
+        setTimeout(function () {
+          if (!R || R.mon !== mon) return;
+          mon.hp -= pdmg;
+          petAssist(pdmg);
+          updateHud();
+        }, 450);
+      }
+      // Boss 狂暴：血量剩一半
+      if (mon.boss && !mon.rage && mon.hp > 0 && mon.hp <= mon.maxHp / 2) {
+        mon.rage = true; mon.atk = Math.round(mon.atk * 1.5);
+        setTimeout(function () { toast("😡 Boss 狂暴化！攻擊力上升", "boss"); Sound.sfx("boss"); say(["你惹火我了！", "我要認真了！"]); }, 700);
+      }
+      if (res.familiarNow) { toast("🌟 第 " + q.num + " 題已熟悉！", "good"); setTimeout(function () { Sound.sfx("familiar"); }, 300); }
+      if (res.wasRevenge) { toast("⚔️ 復仇成功！獎勵 ×2", "good"); setTimeout(function () { Sound.sfx("revenge"); }, 300); }
       updateHud();
       setTimeout(function () {
-        if (R.mon.hp <= 0) killMonster(); else nextQuestionSameMonster();
-      }, 750);
+        if (mon.hp <= 0) killMonster(); else nextQuestionSameMonster();
+      }, 950);
     } else {
       R.combo = 0;
       if (!Q.intro) {
@@ -508,18 +647,83 @@
         if (R.wrongNums.indexOf(q.num) < 0) R.wrongNums.push(q.num);
       }
       var blocked = false, dmgTaken = 0;
-      if (Q.intro) { /* 第一次（剛看過情報卡）答錯不扣血 */ }
+      if (Q.intro || R.mon.golden) { /* 情報卡後第一次答錯、金色史萊姆都不扣血 */ }
       else if (R.shield > 0) { R.shield--; blocked = true; }
       else { dmgTaken = R.mon.atk; R.hp -= dmgTaken; }
       anim($("#monWrap"), "attack-l");
+      Sound.sfx("wrong");
       setTimeout(function () {
         anim($("#heroWrap"), "hurt");
+        Sound.sfx(blocked ? "shield" : dmgTaken ? "hurt" : "click");
         if (blocked) fx("護盾抵擋！", "shield");
-        else if (dmgTaken) fx("-" + dmgTaken, "hurt");
+        else if (dmgTaken) { fx("-" + dmgTaken, "hurt"); anim($("#battle"), "shake"); }
+        if (R.mon.boss && !R.mon.broken && R.mon.shield < C.BOSS_SHIELD) { R.mon.shield = C.BOSS_SHIELD; fx("🛡️ 護盾回復！", "shield-r"); }
+        if (R.mon.golden) say(["掰掰～抓不到我！"]);
         updateHud();
       }, 200);
       setTimeout(function () { reveal(q, k, Q.intro, blocked); }, 650);
     }
+  }
+
+  function hurtFace() {
+    var m = R.mon, w = $("#monWrap");
+    if (!m || !w || m.hp <= 0 || w.querySelector("img")) return;
+    w.innerHTML = Art.monster(App.bank.id, m.seed, m.kind, m.boss, "hurt");
+    setTimeout(function () { if (R && R.mon === m && m.hp > 0) w.innerHTML = Art.monster(App.bank.id, m.seed, m.kind, m.boss); }, 450);
+  }
+  function rating(r) {
+    var e = document.createElement("div");
+    e.className = "rating " + r.toLowerCase();
+    e.textContent = r + (r === "PERFECT" ? " ×1.5" : r === "GREAT" ? " ×1.2" : "");
+    $("#fx").appendChild(e);
+    if (r !== "GOOD") Sound.sfx(r === "PERFECT" ? "perfect" : "great");
+    setTimeout(function () { e.remove(); }, 1000);
+  }
+  function comboPop(n) {
+    var e = document.createElement("div");
+    e.className = "combo-pop" + (n >= 10 ? " mega" : n >= 5 ? " hot" : "");
+    e.innerHTML = "<b>" + n + "</b> COMBO!";
+    $("#fx").appendChild(e);
+    setTimeout(function () { e.remove(); }, 900);
+  }
+  function ultCutIn() {
+    var o = document.createElement("div");
+    o.className = "ult-cut";
+    o.innerHTML = '<div class="ult-hero">' + Art.hero(heroEq()) + "</div><b>必殺技！</b>";
+    document.body.appendChild(o);
+    setTimeout(function () { o.remove(); }, 1000);
+  }
+  function petAssist(dmg) {
+    var pet = equipped("pet");
+    var e = document.createElement("div");
+    e.className = "pet-assist";
+    e.innerHTML = (pet ? Art.itemIcon(pet) : "<span>⚡</span>") + "<b>" + (pet ? "寵物援護！" : "連擊追擊！") + " -" + dmg + "</b>";
+    $("#fx").appendChild(e);
+    Sound.sfx("crit");
+    anim($("#monWrap"), "hit");
+    setTimeout(function () { e.remove(); }, 1100);
+  }
+  function coinBurst(n) {
+    var fxl = $("#fx"); if (!fxl) return;
+    for (var i = 0; i < n; i++) {
+      var c = document.createElement("i");
+      c.className = "coin-p";
+      c.style.setProperty("--dx", rint(-90, 90) + "px");
+      c.style.setProperty("--dy", rint(-110, -40) + "px");
+      c.style.animationDelay = (i * 0.03) + "s";
+      fxl.appendChild(c);
+      (function (el) { setTimeout(function () { el.remove(); }, 1200); })(c);
+    }
+  }
+  function goldenEscape() {
+    anim($("#monWrap"), "escape");
+    toast("💨 金色史萊姆逃走了…", "");
+    setTimeout(function () {
+      R.idx++;
+      updateHud();
+      if (R.idx === C.MINIONS_PER_STAGE) toast("👑 Boss 登場！", "boss");
+      spawn();
+    }, 700);
   }
 
   // 答錯：先顯示正解，強制停留後才能繼續；3–5 題後會由復仇怪重考
@@ -537,20 +741,24 @@
     btn.addEventListener("click", function () {
       m.close();
       if (R.hp <= 0) return endRun("失敗");
+      if (R.mon.golden) return goldenEscape();
       nextQuestionSameMonster();
     });
   }
 
   function killMonster() {
     var d = R.d, mon = R.mon;
-    var g = mon.boss ? 30 + 10 * d : 5 + 2 * d;
+    var g = mon.boss ? 30 + 10 * d : mon.golden ? 40 + 10 * d : 5 + 2 * d;
     var comboBonus = R.combo >= 5 ? 1.2 : 1;
     g = Math.round(g * R.goldMul * comboBonus * (mon.double ? 2 : 1));
-    var stones = mon.boss ? 2 + Math.floor(d / 3) : (Math.random() < 0.2 + R.luck ? 1 : 0);
+    var stones = mon.boss ? 2 + Math.floor(d / 3) : mon.golden ? 3 : (Math.random() < 0.2 + R.luck ? 1 : 0);
     if (mon.double) stones *= 2;
     R.gold += g; R.stones += stones;
     if (R.regen) R.hp = Math.min(R.maxHp, R.hp + R.regen);
     anim($("#monWrap"), "die");
+    Sound.sfx("kill"); setTimeout(function () { Sound.sfx("coin"); }, 250);
+    coinBurst(mon.golden || mon.boss ? 18 : 8);
+    if (mon.golden) toast("✨ 抓到金色史萊姆！大量金幣入袋", "good");
     fx("+" + g + " 🪙" + (stones ? "  +" + stones + " 💎" : ""), "loot");
     updateHud();
     setTimeout(function () {
@@ -571,6 +779,7 @@
     $all(".buff", m.el).forEach(function (b) {
       b.addEventListener("click", function () {
         opts[+b.getAttribute("data-i")].apply();
+        Sound.sfx("buff");
         m.close(); updateHud(); done();
       });
     });
@@ -591,6 +800,8 @@
     $("[data-a=open]", m.el).addEventListener("click", function () {
       var stage = $(".chest-stage", m.el);
       stage.classList.add("opening", "r" + item.r);
+      Sound.sfx("click");
+      setTimeout(function () { Sound.sfx(item.r === 3 ? "legend" : "chest"); }, 800);
       stage.innerHTML = '<div class="rays r' + item.r + '"></div><div class="chest-box">' + Art.chest(item.r) + "</div>";
       setTimeout(function () {
         stage.innerHTML = '<div class="rays r' + item.r + '"></div>' +
@@ -640,6 +851,8 @@
       wrongNums: R.wrongNums.join(",")
     };
     persist(run);
+    Sound.music(null);
+    Sound.sfx(result === "通關" ? "win" : "lose");
     var unlockedNext = R.d + 1 < L.dungeonCount() && L.isUnlocked(R.d + 1);
     var m = modal(
       '<div class="result-head ' + (result === "通關" ? "win" : "lose") + '">' + (result === "通關" ? "🎉 通關！" : result === "失敗" ? "💫 勇者倒下了" : "🏃 撤退") + "</div>" +
@@ -821,5 +1034,17 @@
     if (document.visibilityState === "hidden" && App.sid) Api.flush(App.sid);
   });
 
-  document.addEventListener("DOMContentLoaded", function () { renderLogin(); });
+  // 聲音開關（全開 → 只有音效 → 靜音）
+  function bindSound() {
+    var b = $("#sndBtn");
+    function paint() { b.textContent = Sound.label(); b.title = Sound.title(); }
+    paint();
+    b.addEventListener("click", function () { Sound.cycle(); paint(); toast(Sound.title()); });
+    document.addEventListener("click", function (e) {
+      var t = e.target.closest && e.target.closest(".btn");
+      if (t && !t.disabled) Sound.sfx("click");
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () { bindSound(); renderLogin(); });
 })();

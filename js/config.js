@@ -27,5 +27,12 @@ window.GAME_CONFIG = {
   MINION_HP: 10,           // 小怪基礎血量（每層 +2）
   BOSS_HP: 45,             // Boss 基礎血量（每層 +25%）
   MINION_ATK: 12,
-  BOSS_ATK: 20
+  BOSS_ATK: 20,
+
+  // ── 戰鬥趣味機制 ──
+  BOSS_SHIELD: 3,          // Boss 護盾格數：連續答對這麼多題才破盾（答錯會補滿），破盾後傷害 ×2
+  GOLDEN_RATE: 0.12,       // 每隻小怪變成「金色史萊姆」的機率（只在練習/複習題）
+  GOLDEN_TIME: 10,         // 金色史萊姆限時秒數
+  PERFECT_AT: 0.3,         // 速答評價：用掉 30% 時間內答對 = PERFECT（傷害 ×1.5）
+  GREAT_AT: 0.6            // 用掉 60% 時間內 = GREAT（×1.2）；只對學過的題目計算
 };
