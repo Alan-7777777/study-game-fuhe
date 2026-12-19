@@ -460,3 +460,12 @@ body:has(#battle.active) .snd-btn { top: 56px; bottom: auto; right: 14px; width:
 #battle.tight .mon-shield, #battle.tighter .mon-shield { min-height: 0; font-size: 11px; }
 #battle.tight .hpbar, #battle.tighter .hpbar { margin: 2px 0; width: 120px; }
 #battle.tight .badges, #battle.tighter .badges { min-height: 0; }
+
+/* 複習大魔王關 */
+.floor.review-boss { border: 2px solid #3d2c2e; background: linear-gradient(90deg, #fff4e6, #ffe3e3); }
+.floor.review-boss.locked { border-style: dashed; background: #f6f1ea; }
+.floor.review-boss .floor-num { background: #3d2c2e; color: #ffd43b; }
+.monster-img.boss.mega { transform: scale(1.22); filter: drop-shadow(0 0 12px #a61e4d) drop-shadow(0 6px 4px #0005); }
+.boss-intro.mega b { color: #ff6b6b; }
+.monster-svg.boss.mega { transform: scale(1.25); }
+.mon-side .mon-name, .mon-side .hpbar, .mon-side .mon-shield { position: relative; z-index: 3; }

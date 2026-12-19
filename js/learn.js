@@ -86,7 +86,8 @@
   Learn.prototype.introduceBatch = function (d) {
     var self = this, added = [];
     var nums = this.dungeonNums(d).filter(function (n) { var s = self.st(n); return !(s && s[I]); });
-    nums.slice(0, C.BATCH_SIZE).forEach(function (n) {
+    var size = C.BATCH_SIZES ? C.BATCH_SIZES[window.World ? World.regionOf(d, this.dungeonCount()) : 0] || C.BATCH_SIZE : C.BATCH_SIZE;
+    nums.slice(0, size).forEach(function (n) {
       self.save.q[n] = [0, 0, 0, 0, 0, self.save.turn, 0, 1];
       added.push(n);
     });
@@ -155,6 +156,22 @@
     // 8. 都沒有：任選本層題目
     var any = poolD.length ? poolD : inD;
     return { num: any[rand(0, any.length - 1)], kind: "practice" };
+  };
+
+  /* 複習大魔王：從指定題號（整個區域）中已開放的題目出題。
+   * 到期的復仇題優先，其次挑「較不熟、答錯較多、最久沒考」的前半段隨機出。 */
+  Learn.prototype.pickReview = function (nums) {
+    var self = this, turn = this.save.turn, recent = this.recent;
+    var intro = nums.filter(function (n) { var s = self.st(n); return s && s[I]; });
+    if (!intro.length) intro = nums.slice();
+    var cand = intro.filter(function (n) { return recent.indexOf(n) < 0; });
+    if (!cand.length) cand = intro;
+    var rev = cand.filter(function (n) { var s = self.st(n); return s && s[R] && s[D] <= turn; });
+    if (rev.length) return { num: rev[0], kind: "revenge" };
+    var score = function (n) { var s = self.st(n); return s ? s[B] * 10 - s[W] * 3 + (s[D] - turn) / 50 : -99; };
+    cand.sort(function (a, b) { return score(a) - score(b); });
+    var top = cand.slice(0, Math.max(5, Math.ceil(cand.length / 2)));
+    return { num: top[rand(0, top.length - 1)], kind: "review" };
   };
 
   /* 記錄作答結果。intro=true 表示剛看過情報卡的第一次作答：不計入熟練度。 */

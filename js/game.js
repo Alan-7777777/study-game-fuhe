@@ -307,7 +307,8 @@
       var unlocked = L.isUnlocked(a), fam = 0, tot = 0, allClear = true;
       for (var d = a; d <= b; d++) { var fs = floorState(d); fam += fs.s.familiar; tot += fs.s.total; if (fs.state !== "clear") allClear = false; }
       var st = !unlocked ? "locked" : allClear ? "clear" : i === curRegion ? "current" : "open";
-      var badge = st === "locked" ? "🔒 尚未解鎖" : st === "clear" ? "👑 已制霸" : st === "current" ? "◆ 目前關卡" : "可挑戰";
+      var rv = reviewState(i);
+      var badge = st === "locked" ? "🔒 尚未解鎖" : rv && rv.open && !rv.clears ? "👹 魔王出現" : st === "clear" ? "👑 已制霸" : st === "current" ? "◆ 目前關卡" : "可挑戰";
       return '<button class="map-node ' + st + (i === selRegion ? " sel" : "") + (P[0] > 62 ? " flip" : "") + '" data-region="' + i + '" style="left:' + P[0] + "%;top:" + P[1] + "%;--rc:" + r.color + '">' +
         '<span class="pin">' + (st === "locked" ? "🔒" : r.icon) + "</span>" +
         '<span class="chip"><small>' + badge + "</small><b>" + esc(r.name) + "</b><i>第 " + (a + 1) + "–" + (b + 1) + " 層・" + (tot ? Math.round(fam / tot * 100) : 0) + "%</i></span></button>";
@@ -324,17 +325,28 @@
         "<small>熟悉 " + f.s.familiar + "/" + f.s.total + "・已學 " + f.s.introduced + "/" + f.s.total + "</small>" +
         '<small class="need">' + (f.state === "locked" ? "🔒 " : f.state === "clear" ? "👑 " : d === cur ? "⚔️ " : "") + f.need + "</small></div></button>";
     }
+    var rv0 = reviewState(selRegion);
+    if (rv0) {
+      floors += '<button class="floor review-boss ' + (rv0.open ? (rv0.clears ? "clear" : "open") : "locked") + '" ' + (rv0.open ? 'data-review="' + selRegion + '"' : "disabled") + ">" +
+        '<div class="floor-num" style="--rc:#3d2c2e">👹<small>魔王</small></div>' +
+        '<div class="floor-info"><b>' + esc(R0.name) + " 複習大魔王</b><small>第 " + (rv0.a + 1) + "–" + (rv0.b + 1) + " 層全部題目・約 " + (C.REVIEW_BOSS_QUESTIONS || 30) + " 題</small>" +
+        '<small class="need">' + (rv0.open ? (rv0.clears ? "👑 已打倒 " + rv0.clears + " 次・可再挑戰" : "⚔️ 答錯多的題目優先出・保底紫色寶箱") : "🔒 打倒第 " + (rv0.b + 1) + " 層 Boss 後出現") + "</small></div></button>";
+    }
+    var sq = stageQuestions(a0), bs = C.BATCH_SIZES ? C.BATCH_SIZES[Math.min(selRegion, C.BATCH_SIZES.length - 1)] : C.BATCH_SIZE;
     $("#tower").innerHTML = topBar("世界地圖", true) +
       '<div class="worldmap">' + (mapImg ? '<img class="map-img" src="' + mapImg + '" alt="">' : World.mapSVG(App.bank.id)) + nodes + heroMark + "</div>" +
       '<div class="region-head" style="--rc:' + R0.color + '"><span>' + R0.icon + "</span><b>" + esc(R0.name) + "</b><small>第 " + (a0 + 1) + "–" + (b0 + 1) + " 層</small></div>" +
       '<div class="floors">' + floors + "</div>" +
-      '<p class="hint-line">每層 ' + C.MINIONS_PER_STAGE + " 隻小怪＋1 隻 Boss。新題目一次只開放 " + C.BATCH_SIZE + " 題，連續答對 " + C.FAMILIAR_STREAK + " 次才算熟悉，熟悉了才會出新題。★ 代表熟悉度：40%／80%／100%。</p>";
+      '<p class="hint-line">本區每關約 ' + sq + " 題（" + (sq - (C.BOSS_QUESTIONS || 4)) + " 隻小怪＋Boss）。新題目一次開放 " + bs + " 題，連續答對 " + C.FAMILIAR_STREAK + " 次才算熟悉，熟悉了才會出新題。★ 代表熟悉度：40%／80%／100%。</p>";
     bindNav($("#tower"));
     $all("[data-region]").forEach(function (b) {
       b.addEventListener("click", function () { Sound.sfx("select"); renderTower(+b.getAttribute("data-region")); });
     });
     $all("[data-floor]").forEach(function (b) {
       b.addEventListener("click", function () { startRun(+b.getAttribute("data-floor")); });
+    });
+    $all("[data-review]").forEach(function (b) {
+      b.addEventListener("click", function () { startReview(+b.getAttribute("data-review")); });
     });
     Sound.music("town");
     show("tower");
@@ -354,16 +366,40 @@
     { id: "energy", name: "鬥志全開", desc: "必殺能量 +50", apply: function () { R.energy = Math.min(100, R.energy + 50); } }
   ];
 
-  function startRun(d) {
+  // 每關題數依地圖區域（前段 10／中段 15／後段 25 題）：小怪一題一隻，最後約 BOSS_QUESTIONS 題是 Boss
+  function stageQuestions(d) {
+    var L = App.learn, r = World.regionOf(d, L.dungeonCount()), arr = C.STAGE_QUESTIONS || [10];
+    return arr[Math.min(r, arr.length - 1)];
+  }
+  function minionsOf(d) { return Math.max(1, stageQuestions(d) - (C.BOSS_QUESTIONS || 4)); }
+  function regionFloors(region) { return World.regionRanges(App.learn.dungeonCount())[region]; }
+  function reviewState(region) {
+    var L = App.learn, rr = regionFloors(region);
+    if (!rr || rr[0] > rr[1]) return null;
+    var nums = [];
+    for (var d = rr[0]; d <= rr[1]; d++) nums = nums.concat(L.dungeonNums(d));
+    var rb = (App.save.rb || {})[region] || {};
+    return { a: rr[0], b: rr[1], nums: nums, open: L.bossBeaten(rr[1]), clears: rb.c || 0 };
+  }
+  // 複習大魔王關：整關只有一隻大魔王，約 REVIEW_BOSS_QUESTIONS 題
+  function startReview(region) {
+    var rs = reviewState(region);
+    if (!rs || !rs.open) return;
+    startRun(rs.b, { region: region, nums: rs.nums });
+  }
+
+  function startRun(d, review) {
     var st = playerStats();
     R = {
+      review: review || null, minions: review ? 0 : minionsOf(d),
       d: d, idx: 0, hp: st.hp, maxHp: st.hp, atk: st.atk, atkMul: 1, crit: st.crit, time: st.time,
       shield: st.shield, fifty: st.fifty, hint: st.hint, goldMul: 1 + st.gold, luck: st.luck, regen: st.regen,
       comboPlus: st.comboPlus, combo: 0, energy: 0, ult: false,
       correct: 0, wrong: 0, wrongNums: [], gold: 0, stones: 0, learned: 0, start: Date.now(),
       mon: null, q: null, timer: null, locked: false,
-      region: World.regionOf(d, App.learn.dungeonCount())
+      region: review ? review.region : World.regionOf(d, App.learn.dungeonCount())
     };
+    R.buffEvery = Math.max(2, Math.ceil(R.minions / ((C.BUFFS_PER_STAGE || 2) + 1)));
     renderBattleShell();
     spawn();
   }
@@ -394,16 +430,23 @@
 
   function updateHud() {
     var stage = "";
-    for (var k = 0; k < C.MINIONS_PER_STAGE; k++) stage += k < R.idx ? "●" : "○";
-    stage += R.idx >= C.MINIONS_PER_STAGE ? " 👑" : " ♔";
-    $("#stage").textContent = "第 " + (R.d + 1) + " 層　" + stage;
+    if (R.review) stage = "👹 複習大魔王・已答 " + (R.correct + R.wrong) + " 題";
+    else {
+      if (R.minions <= 8) { for (var k = 0; k < R.minions; k++) stage += k < R.idx ? "●" : "○"; }
+      else stage = "小怪 " + Math.min(R.idx, R.minions) + "/" + R.minions;
+      stage = "第 " + (R.d + 1) + " 層　" + stage + (R.idx >= R.minions ? " 👑" : " ♔");
+    }
+    $("#stage").textContent = stage;
     $("#runGold").textContent = "🪙 " + R.gold;
     $("#heroHp").style.width = pct(Math.max(0, R.hp) / R.maxHp);
     $("#heroHpTxt").textContent = Math.max(0, R.hp) + " / " + R.maxHp;
     if (R.mon) {
       $("#monHp").style.width = pct(Math.max(0, R.mon.hp) / R.mon.maxHp);
       var sh = "";
-      if (R.mon.boss) {
+      if (R.mon.mega) {
+        var left = Math.max(0, Math.round(R.mon.hp / R.mon.maxHp * 100));
+        sh = '<span>👹 大魔王剩 ' + left + '%</span>';
+      } else if (R.mon.boss) {
         if (R.mon.broken) sh = '<span class="broken">💥 護盾已破・傷害 ×2</span>';
         else { for (var j = 0; j < C.BOSS_SHIELD; j++) sh += j < R.mon.shield ? "🛡️" : "▫️"; sh = "<span>護盾 " + sh + "</span>"; }
       }
@@ -460,42 +503,55 @@
     return Art.monster(id, seed, kind, boss);
   }
 
+  function pickQ(boss) {
+    return R.review ? App.learn.pickReview(R.review.nums) : App.learn.pick(R.d, { boss: boss });
+  }
+
   function spawn() {
-    var boss = R.idx >= C.MINIONS_PER_STAGE;
-    var pick = App.learn.pick(R.d, { boss: boss });
+    var boss = R.idx >= R.minions, mega = !!R.review;
+    var pick = pickQ(boss);
     var d = R.d;
     // 金色史萊姆：只在練習/複習題出現（新題和復仇題不出現），限時 10 秒
     var golden = !boss && (pick.kind === "practice" || pick.kind === "review") && Math.random() < C.GOLDEN_RATE;
-    var hp = boss ? Math.round(C.BOSS_HP * (1 + 0.25 * d)) : golden ? 1 : C.MINION_HP + 2 * d;
+    // 小怪答對一次就倒；Boss 血量依勇者攻擊力換算，約 BOSS_QUESTIONS 題（護盾 3 題＋破盾後 1 題）
+    var power = R.atk * R.atkMul;
+    var hp = mega ? Math.round(power * 1.3 * (C.REVIEW_BOSS_QUESTIONS || 30)) :
+      boss ? Math.round(power * (0.8 + 0.6 * Math.max(1, (C.BOSS_QUESTIONS || 4) - 1))) : golden ? 1 : C.MINION_HP;
+    // 關卡越長，每次答錯扣的血越少（讓 25 題的關卡不會因為累積失誤太快倒下）
+    var scale = 10 / (mega ? (C.REVIEW_BOSS_QUESTIONS || 30) : stageQuestions(d));
+    var atk = Math.max(4, Math.round((mega ? C.MINION_ATK + 3 * d : boss ? C.BOSS_ATK + 4 * d : C.MINION_ATK + 3 * d) * Math.min(1, scale)));
     R.mon = {
-      boss: boss, hp: hp, maxHp: hp, atk: boss ? C.BOSS_ATK + 4 * d : C.MINION_ATK + 3 * d,
+      boss: boss, mega: mega, hp: hp, maxHp: hp, atk: atk,
       kind: golden ? "golden" : pick.kind, seed: rint(0, 99), double: false, golden: golden,
-      shield: boss ? C.BOSS_SHIELD : 0, broken: false, rage: false
+      shield: boss && !mega ? C.BOSS_SHIELD : 0, broken: false, rage: false
     };
-    var nm = golden ? "金色史萊姆" : monName(R.mon.seed, boss, R.region);
-    var tag = boss ? "Boss" : golden ? "限時 10 秒！" : pick.kind === "revenge" ? "復仇怪・獎勵 ×2" : pick.kind === "review" ? "老對手・複習" :
-      pick.kind === "new" ? "新怪物" : (R.idx + 1) + " / " + C.MINIONS_PER_STAGE;
+    var nm = golden ? "金色史萊姆" : (mega ? "大魔王・" : "") + monName(R.mon.seed, boss, R.region);
+    var tag = mega ? "複習大魔王・約 " + (C.REVIEW_BOSS_QUESTIONS || 30) + " 題" : boss ? "Boss" : golden ? "限時 10 秒！" : pick.kind === "revenge" ? "復仇怪・獎勵 ×2" : pick.kind === "review" ? "老對手・複習" :
+      pick.kind === "new" ? "新怪物" : (R.idx + 1) + " / " + R.minions;
     $("#monName").innerHTML = esc(nm) + "<small>" + esc(tag) + "</small>";
     $("#monName").className = "mon-name " + R.mon.kind + (boss ? " boss" : "");
     $("#monWrap").innerHTML = monsterHTML(R.mon.seed, R.mon.kind, boss, R.region);
+    if (mega) $("#monWrap").firstChild.classList.add("mega");
     $("#monWrap").className = "mon-wrap enter";
-    if (boss) { Sound.music("boss"); Sound.sfx("boss"); bossIntro(nm); }
+    if (boss) { Sound.music("boss"); Sound.sfx("boss"); bossIntro(nm, mega); }
     if (golden) { Sound.sfx("legend"); toast("✨ 金色史萊姆出現！10 秒內答對就能抓到！", "good"); }
     setTimeout(function () { say(TAUNTS[boss ? "boss" : R.mon.kind] || TAUNTS.practice); }, 350);
     updateHud();
     ask(pick);
   }
 
-  function bossIntro(name) {
+  function bossIntro(name, mega) {
     var o = document.createElement("div");
-    o.className = "boss-intro";
-    o.innerHTML = "<small>WARNING</small><b>" + esc(name) + "</b><i>Boss 有 🛡️ 護盾：連續答對 " + C.BOSS_SHIELD + " 題才能破盾，破盾後傷害 ×2</i>";
+    o.className = "boss-intro" + (mega ? " mega" : "");
+    o.innerHTML = "<small>WARNING</small><b>" + esc(name) + "</b><i>" + (mega ?
+      "複習大魔王：從本區 " + R.review.nums.length + " 題中出約 " + (C.REVIEW_BOSS_QUESTIONS || 30) + " 題，越常答錯的越容易出現！" :
+      "Boss 有 🛡️ 護盾：連續答對 " + C.BOSS_SHIELD + " 題才能破盾，破盾後傷害 ×2") + "</i>";
     document.body.appendChild(o);
     setTimeout(function () { o.remove(); }, 2300);
   }
 
   function nextQuestionSameMonster() {
-    var pick = App.learn.pick(R.d, { boss: R.mon.boss });
+    var pick = pickQ(R.mon.boss);
     if (pick.kind === "revenge" && !R.mon.boss) R.mon.kind = "revenge";
     ask(pick);
   }
@@ -690,11 +746,13 @@
       var mult = R.atkMul * (1 + Math.min(R.combo, 10) * 0.05) * (crit ? 2 : 1) * (wasUlt ? 3 : 1) * speedMul;
       // Boss 護盾：護盾在時只造成 30% 傷害，每答對一題削 1 格；破盾後傷害 ×2
       var shieldMsg = "";
-      if (mon.boss && !mon.broken) {
+      if (mon.boss && !mon.mega && !mon.broken) {
         mult *= 0.3; mon.shield--;
         if (mon.shield <= 0) { mon.broken = true; shieldMsg = "break"; } else shieldMsg = "chip";
-      } else if (mon.boss && mon.broken) mult *= 2;
+      } else if (mon.boss && !mon.mega && mon.broken) mult *= 2;
+      if (mon.mega) mult = Math.min(mult, 1.5); // 大魔王：暴擊／必殺加成有上限，題數才不會縮太多
       var dmg = Math.max(1, Math.round(R.atk * mult));
+      if (!mon.boss && !mon.golden) dmg = Math.max(dmg, mon.hp); // 小怪一律答對一次就倒
       mon.hp -= dmg;
       anim($("#heroWrap"), "attack");
       Sound.sfx(wasUlt ? "ult" : crit ? "crit" : "hit");
@@ -744,7 +802,7 @@
         Sound.sfx(blocked ? "shield" : dmgTaken ? "hurt" : "click");
         if (blocked) fx("護盾抵擋！", "shield");
         else if (dmgTaken) { fx("-" + dmgTaken, "hurt"); anim($("#battle"), "shake"); }
-        if (R.mon.boss && !R.mon.broken && R.mon.shield < C.BOSS_SHIELD) { R.mon.shield = C.BOSS_SHIELD; fx("🛡️ 護盾回復！", "shield-r"); }
+        if (R.mon.boss && !R.mon.mega && !R.mon.broken && R.mon.shield < C.BOSS_SHIELD) { R.mon.shield = C.BOSS_SHIELD; fx("🛡️ 護盾回復！", "shield-r"); }
         if (R.mon.golden) say(["掰掰～抓不到我！"]);
         updateHud();
       }, 200);
@@ -808,7 +866,7 @@
     setTimeout(function () {
       R.idx++;
       updateHud();
-      if (R.idx === C.MINIONS_PER_STAGE) toast("👑 Boss 登場！", "boss");
+      if (R.idx === R.minions) toast("👑 Boss 登場！", "boss");
       spawn();
     }, 700);
   }
@@ -835,10 +893,10 @@
 
   function killMonster() {
     var d = R.d, mon = R.mon;
-    var g = mon.boss ? 30 + 10 * d : mon.golden ? 40 + 10 * d : 5 + 2 * d;
+    var g = mon.mega ? 3 * (30 + 10 * d) : mon.boss ? 30 + 10 * d : mon.golden ? 40 + 10 * d : 5 + 2 * d;
     var comboBonus = R.combo >= 5 ? 1.2 : 1;
     g = Math.round(g * R.goldMul * comboBonus * (mon.double ? 2 : 1));
-    var stones = mon.boss ? 2 + Math.floor(d / 3) : mon.golden ? 3 : (Math.random() < 0.2 + R.luck ? 1 : 0);
+    var stones = mon.mega ? 3 * (2 + Math.floor(d / 3)) : mon.boss ? 2 + Math.floor(d / 3) : mon.golden ? 3 : (Math.random() < 0.2 + R.luck ? 1 : 0);
     if (mon.double) stones *= 2;
     R.gold += g; R.stones += stones;
     if (R.regen) R.hp = Math.min(R.maxHp, R.hp + R.regen);
@@ -852,8 +910,8 @@
       if (mon.boss) return winRun();
       R.idx++;
       updateHud();
-      if (R.idx % C.BUFF_EVERY === 0 && R.idx < C.MINIONS_PER_STAGE) chooseBuff(spawn);
-      else if (R.idx === C.MINIONS_PER_STAGE) { toast("👑 Boss 登場！", "boss"); spawn(); }
+      if (R.idx % R.buffEvery === 0 && R.idx < R.minions) chooseBuff(spawn);
+      else if (R.idx === R.minions) { toast("👑 Boss 登場！", "boss"); spawn(); }
       else spawn();
     }, 900);
   }
@@ -873,6 +931,15 @@
   }
 
   function winRun() {
+    if (R.review) {
+      App.save.rb = App.save.rb || {};
+      var rb = App.save.rb[R.review.region] = App.save.rb[R.review.region] || { c: 0 };
+      var firstR = !rb.c;
+      rb.c++;
+      var it = I.rollChest(App.save, R.luck, C.REVIEW_BOSS_MIN_RARITY);
+      App.save.tot.chests = (App.save.tot.chests || 0) + 1;
+      return openChest(it, function () { endRun("通關", firstR); });
+    }
     App.save.dun[R.d] = App.save.dun[R.d] || {};
     var first = !App.save.dun[R.d].boss;
     App.save.dun[R.d].boss = 1;
@@ -929,9 +996,14 @@
     s.gold += gold; s.stones += R.stones;
     s.tot.runs++;
     var fs = L.stats(R.d), ts = L.totalStats();
+    if (R.review) {
+      var famR = 0, self = L;
+      R.review.nums.forEach(function (n) { if (self.isFamiliar(n)) famR++; });
+      fs = { familiar: famR, total: R.review.nums.length, mastery: R.review.nums.length ? famR / R.review.nums.length : 0 };
+    }
     var answered = R.correct + R.wrong;
     var run = {
-      dungeon: R.d + 1, result: result, correct: R.correct, wrong: R.wrong,
+      dungeon: R.review ? "複習魔王" + (R.review.region + 1) : R.d + 1, result: result, correct: R.correct, wrong: R.wrong,
       accuracy: answered ? Math.round(R.correct / answered * 100) : 0,
       floorMastery: Math.round(fs.mastery * 100), totalMastery: Math.round(ts.mastery * 100),
       familiar: ts.familiar, learned: R.learned, seconds: Math.round((Date.now() - R.start) / 1000),
@@ -940,23 +1012,23 @@
     persist(run);
     Sound.music(null);
     Sound.sfx(result === "通關" ? "win" : "lose");
-    var unlockedNext = R.d + 1 < L.dungeonCount() && L.isUnlocked(R.d + 1);
+    var unlockedNext = !R.review && R.d + 1 < L.dungeonCount() && L.isUnlocked(R.d + 1);
     var m = modal(
       '<div class="result-head ' + (result === "通關" ? "win" : "lose") + '">' + (result === "通關" ? "🎉 通關！" : result === "失敗" ? "💫 勇者倒下了" : "🏃 撤退") + "</div>" +
       '<div class="result-grid">' +
       "<div><b>" + R.correct + "</b><small>答對</small></div><div><b>" + R.wrong + "</b><small>答錯</small></div>" +
       "<div><b>" + run.accuracy + "%</b><small>正確率</small></div><div><b>" + R.learned + "</b><small>新學題目</small></div></div>" +
-      "<p>本層熟悉度 <b>" + fs.familiar + " / " + fs.total + "</b>（" + run.floorMastery + "%）</p>" +
+      "<p>" + (R.review ? "本區" : "本層") + "熟悉度 <b>" + fs.familiar + " / " + fs.total + "</b>（" + run.floorMastery + "%）</p>" +
       '<div class="bar"><i style="width:' + run.floorMastery + '%"></i></div>' +
       "<p>獲得 🪙 " + gold + (result === "失敗" ? "（倒下只拿一半）" : result === "撤退" ? "（撤退拿 8 成）" : "") + "　💎 " + R.stones + "</p>" +
       (unlockedNext && firstClear !== undefined && L.stats(R.d).mastery >= C.UNLOCK_MASTERY ? '<p class="good">🔓 第 ' + (R.d + 2) + " 層已解鎖！</p>" : "") +
-      (result === "通關" && fs.mastery < C.UNLOCK_MASTERY ? '<p class="hint-line">本層熟悉度達 ' + pct(C.UNLOCK_MASTERY) + " 才能解鎖下一層，再刷一次吧！</p>" : "") +
+      (!R.review && result === "通關" && fs.mastery < C.UNLOCK_MASTERY ? '<p class="hint-line">本層熟悉度達 ' + pct(C.UNLOCK_MASTERY) + " 才能解鎖下一層，再刷一次吧！</p>" : "") +
       (R.wrongNums.length ? '<p class="hint-line">這局答錯的題號：' + R.wrongNums.join("、") + "（可到錯題本複習）</p>" : "") +
-      '<div class="row"><button class="btn ghost" data-a="home">回基地</button><button class="btn" data-a="again">再挑戰這層</button></div>', "result");
+      '<div class="row"><button class="btn ghost" data-a="home">回基地</button><button class="btn" data-a="again">' + (R.review ? "再挑戰大魔王" : "再挑戰這層") + '</button></div>', "result");
     $all("[data-a]", m.el).forEach(function (b) {
       b.addEventListener("click", function () {
         m.close();
-        if (b.getAttribute("data-a") === "again") startRun(R.d); else renderHome();
+        if (b.getAttribute("data-a") === "again") { if (R.review) startReview(R.review.region); else startRun(R.d); } else renderHome();
       });
     });
   }

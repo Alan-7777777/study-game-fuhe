@@ -69,7 +69,7 @@
   }
 
   // 寶箱：稀有度抽選（含保底：10 箱內必出史詩以上、30 箱內必出傳說）
-  function rollChest(save, luck) {
+  function rollChest(save, luck, minR) {
     save.pity = save.pity || { p: 0, g: 0 };
     var w = RARITY.map(function (x) { return x.weight; });
     w[2] *= 1 + luck * 2; w[3] *= 1 + luck * 3;
@@ -78,6 +78,7 @@
     for (var i = 0; i < 4; i++) { if (x < w[i]) { r = i; break; } x -= w[i]; }
     if (save.pity.g >= 29) r = 3;
     else if (save.pity.p >= 9 && r < 2) r = 2;
+    if (minR && r < minR) r = minR;
     save.pity.p = r >= 2 ? 0 : save.pity.p + 1;
     save.pity.g = r === 3 ? 0 : save.pity.g + 1;
     var slots = Object.keys(SLOTS);

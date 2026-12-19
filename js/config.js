@@ -6,7 +6,8 @@ window.GAME_CONFIG = {
 
   // ── 出題節奏（熟練度分批推進）──
   DUNGEON_SIZE: 25,        // 每個副本（樓層）的題數，依題號順序切分
-  BATCH_SIZE: 5,           // 每次開放幾題新題進入練習池
+  BATCH_SIZE: 5,           // 每次開放幾題新題進入練習池（沒有 BATCH_SIZES 時使用）
+  BATCH_SIZES: [5, 8, 10], // 依地圖區域（前段／中段／後段）每批開放的新題數（Alan 2026-12-19 3C）
   FAMILIAR_STREAK: 2,      // 連續答對幾次算「熟悉」，練習池全部熟悉才開放下一批
   UNLOCK_MASTERY: 0.8,     // 本層熟悉比例達到多少（且打倒過 Boss）才解鎖下一層
   REVENGE_DELAY: [3, 5],   // 答錯後隔幾題由「復仇怪」重考
@@ -15,8 +16,13 @@ window.GAME_CONFIG = {
   OLD_REVIEW_RATIO: 0.3,   // 有到期的舊題時，每隻小怪改出舊題的機率
 
   // ── 關卡 ──
-  MINIONS_PER_STAGE: 6,    // 每關小怪數（之後是 Boss）
-  BUFF_EVERY: 2,           // 每打倒幾隻小怪可三選一 Buff
+  // 每關約幾題（依地圖區域：前段／中段／後段）。小怪一題一隻，最後 BOSS_QUESTIONS 題是 Boss（Alan 2026-12-19 1A 2A）
+  STAGE_QUESTIONS: [10, 15, 25],
+  BOSS_QUESTIONS: 4,       // Boss 約需答對幾題（含護盾）；答錯會多出題目
+  BUFFS_PER_STAGE: 2,      // 每關途中可三選一 Buff 的次數
+  // 複習大魔王關：每個區域最後一層的 Boss 打倒後解鎖，從該區已開放的題目抽題，答錯多、較不熟的優先（Alan 4A）
+  REVIEW_BOSS_QUESTIONS: 30,
+  REVIEW_BOSS_MIN_RARITY: 2, // 寶箱保底稀有度：0 白 1 藍 2 紫 3 金
   BASE_TIME: 25,           // 每題基本作答秒數
   REVEAL_MIN_MS: 1500,     // 答錯時正解至少顯示多久才能按「我記住了」
 
