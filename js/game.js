@@ -88,6 +88,39 @@
     });
     return out;
   }
+  // 主角外觀：有 Gemini 立繪時依「盔甲稀有度」切換 4 套造型，寵物另外疊在旁邊，武器/頭盔稀有度用光暈表現
+  function heroArt(eq, g) {
+    eq = eq || {};
+    g = g || (App.save && App.save.gender) || "m";
+    var tier = (eq.armor == null ? 0 : eq.armor) + 1;
+    var img = World.asset("hero-" + g + "-" + tier);
+    if (!img) return Art.hero(eq);
+    var glow = Math.max(eq.weapon == null ? -1 : eq.weapon, eq.helmet == null ? -1 : eq.helmet);
+    var pet = eq.pet == null ? null : World.asset("pet-" + (eq.pet + 1));
+    return '<div class="hero-art' + (glow >= 1 ? " glow-r" + glow : "") + '"><img class="hero-img" src="' + img + '" alt="勇者">' +
+      (pet ? '<img class="pet-img" src="' + pet + '" alt="寵物">' : "") + "</div>";
+  }
+  function chooseHero(done, canCancel) {
+    var cur = App.save.gender;
+    var m = modal('<div class="buff-head">選擇你的勇者</div><p class="intro-tip">之後也可以在「背包與裝備」裡更換。</p><div class="hero-pick">' +
+      ["m", "f"].map(function (g) {
+        return '<button class="pick' + (cur === g ? " on" : "") + '" data-g="' + g + '">' + heroArt({}, g) + "<b>" + (g === "m" ? "男勇者" : "女勇者") + "</b></button>";
+      }).join("") + "</div>" + (canCancel ? '<button class="btn ghost" data-g="">取消</button>' : ""), "hero-modal");
+    $all("[data-g]", m.el).forEach(function (b) {
+      b.addEventListener("click", function () {
+        var g = b.getAttribute("data-g");
+        m.close();
+        if (g) { App.save.gender = g; Sound.sfx("buff"); if (!App.demo) persist(); }
+        done();
+      });
+    });
+  }
+
+  function iconOf(it) {
+    var pet = it.slot === "pet" ? World.asset("pet-" + (it.r + 1)) : null;
+    return pet ? '<img class="item-svg pet-icon" src="' + pet + '" alt="">' : Art.itemIcon(it);
+  }
+
   function heroEq() {
     var e = {};
     Object.keys(I.SLOTS).forEach(function (slot) { var it = equipped(slot); e[slot] = it ? it.r : null; });
@@ -134,7 +167,7 @@
       '<div class="title-bg map-bg">' + bgHTML + "</div>" +
       '<div class="title-logo"><h1>勇者闖關</h1><p>背誦 RPG</p></div>' +
       '<div class="login-card glass">' +
-      '<div class="logo-hero">' + Art.hero({ weapon: 3, armor: 2, helmet: 1, pet: 3 }) + "</div>" +
+      '<div class="logo-hero' + (World.asset("hero-m-4") ? " duo" : "") + '">' + (World.asset("hero-m-4") ? heroArt({ armor: 3, weapon: 3 }, "m") + heroArt({ armor: 3, weapon: 3 }, "f") : Art.hero({ weapon: 3, armor: 2, helmet: 1, pet: 3 })) + "</div>" +
       '<p class="sub">答對就能攻擊，記住答案才是最強的裝備！</p>' +
       '<label class="lbl" for="sid">輸入班級座號（例：80105）</label>' +
       '<input id="sid" class="sid-input" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" placeholder="班級 3 碼＋座號 2 碼">' +
@@ -194,7 +227,7 @@
     App.bank = bank;
     App.save = save || newSave(bank.id);
     App.learn = new Learn(bank, App.save);
-    renderHome();
+    if (!App.save.gender && World.asset("hero-m-1")) chooseHero(renderHome); else renderHome();
   }
 
   function logout() {
@@ -225,7 +258,7 @@
     var cs = L.stats(cur);
     $("#home").innerHTML = topBar("勇者基地") +
       '<div class="home-grid">' +
-      '<div class="hero-card"><div class="hero-big">' + Art.hero(heroEq()) + "</div>" +
+      '<div class="hero-card"><div class="hero-big">' + heroArt(heroEq()) + "</div>" +
       '<div class="hero-stats"><span>❤️ ' + st.hp + "</span><span>⚔️ " + st.atk + "</span><span>⏱️ " + st.time + "秒</span><span>💥 " + pct(st.crit) + "</span></div></div>" +
       '<div class="progress-card"><h3>學習進度</h3>' +
       '<div class="bar"><i style="width:' + pct(ts.mastery) + '"></i></div>' +
@@ -280,7 +313,7 @@
         '<span class="chip"><small>' + badge + "</small><b>" + esc(r.name) + "</b><i>第 " + (a + 1) + "–" + (b + 1) + " 層・" + (tot ? Math.round(fam / tot * 100) : 0) + "%</i></span></button>";
     }).join("");
     var hp = npos(T.regions[curRegion]);
-    var heroMark = '<div class="map-hero' + (hp[0] > 62 ? " flip" : "") + '" style="left:' + hp[0] + "%;top:" + hp[1] + '%">' + Art.hero(heroEq()) + "</div>";
+    var heroMark = '<div class="map-hero' + (hp[0] > 62 ? " flip" : "") + '" style="left:' + hp[0] + "%;top:" + hp[1] + '%">' + heroArt(heroEq()) + "</div>";
     var R0 = T.regions[selRegion], a0 = rr[selRegion][0], b0 = rr[selRegion][1], floors = "";
     for (var d = a0; d <= b0; d++) {
       var f = floorState(d), nums = L.dungeonNums(d);
@@ -341,7 +374,7 @@
       '<span class="stage" id="stage"></span><span class="wallet"><b class="gold" id="runGold">🪙 0</b></span></div>' +
       '<div class="arena" style="background:' + World.battleBg(App.bank.id, R.region) + '">' +
       '<div class="side mon-side"><div class="mon-name" id="monName"></div><div class="hpbar mon"><i id="monHp"></i></div><div class="mon-shield" id="monShield"></div><div class="bubble" id="bubble"></div><div class="mon-wrap" id="monWrap"></div></div>' +
-      '<div class="side hero-side"><div class="hero-wrap" id="heroWrap">' + Art.hero(heroEq()) + '</div><div class="hpbar hero"><i id="heroHp"></i><span id="heroHpTxt"></span></div>' +
+      '<div class="side hero-side"><div class="hero-wrap" id="heroWrap">' + heroArt(heroEq()) + '</div><div class="hpbar hero"><i id="heroHp"></i><span id="heroHpTxt"></span></div>' +
       '<div class="badges"><span id="comboTxt" class="combo"></span><span id="shieldTxt"></span></div></div>' +
       '<div id="fx" class="fx"></div></div>' +
       '<div class="energy"><i id="energy"></i><button id="btnUlt" class="ult" disabled>必殺技</button></div>' +
@@ -701,7 +734,7 @@
   function ultCutIn() {
     var o = document.createElement("div");
     o.className = "ult-cut";
-    o.innerHTML = '<div class="ult-hero">' + Art.hero(heroEq()) + "</div><b>必殺技！</b>";
+    o.innerHTML = '<div class="ult-hero">' + heroArt(heroEq()) + "</div><b>必殺技！</b>";
     document.body.appendChild(o);
     setTimeout(function () { o.remove(); }, 1000);
   }
@@ -709,7 +742,7 @@
     var pet = equipped("pet");
     var e = document.createElement("div");
     e.className = "pet-assist";
-    e.innerHTML = (pet ? Art.itemIcon(pet) : "<span>⚡</span>") + "<b>" + (pet ? "寵物援護！" : "連擊追擊！") + " -" + dmg + "</b>";
+    e.innerHTML = (pet ? iconOf(pet) : "<span>⚡</span>") + "<b>" + (pet ? "寵物援護！" : "連擊追擊！") + " -" + dmg + "</b>";
     $("#fx").appendChild(e);
     Sound.sfx("crit");
     anim($("#monWrap"), "hit");
@@ -817,7 +850,7 @@
       stage.innerHTML = '<div class="rays r' + item.r + '"></div><div class="chest-box">' + Art.chest(item.r) + "</div>";
       setTimeout(function () {
         stage.innerHTML = '<div class="rays r' + item.r + '"></div>' +
-          '<div class="loot-item r' + item.r + '">' + Art.itemIcon(item) + "</div>" +
+          '<div class="loot-item r' + item.r + '">' + iconOf(item) + "</div>" +
           '<div class="rarity r' + item.r + '">' + (item.r === 3 ? "✨ 傳說 ✨" : rar.name) + "</div>" +
           '<h3 style="color:' + rar.color + '">' + esc(item.name) + "</h3>" +
           "<p class=\"slot\">" + I.SLOTS[item.slot].icon + " " + I.SLOTS[item.slot].name + "</p>" +
@@ -890,7 +923,7 @@
   function itemRow(it, extra) {
     var eqd = App.save.eq[it.slot] === it.id;
     return '<button class="item r' + it.r + (eqd ? " equipped" : "") + '" data-item="' + it.id + '">' +
-      '<span class="icon">' + Art.itemIcon(it) + "</span>" +
+      '<span class="icon">' + iconOf(it) + "</span>" +
       '<span class="info"><b>' + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</b><small>" + I.SLOTS[it.slot].name + "・" + I.RARITY[it.r].name + (eqd ? "・裝備中" : "") + "</small>" +
       (extra || "") + "</span></button>";
   }
@@ -906,16 +939,17 @@
     var slots = Object.keys(I.SLOTS).map(function (slot) {
       var it = equipped(slot);
       return '<div class="slot-box ' + (it ? "r" + it.r : "") + '"><small>' + I.SLOTS[slot].icon + " " + I.SLOTS[slot].name + "</small>" +
-        (it ? Art.itemIcon(it) + "<b>" + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</b>" : "<b class=\"empty\">未裝備</b>") + "</div>";
+        (it ? iconOf(it) + "<b>" + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</b>" : "<b class=\"empty\">未裝備</b>") + "</div>";
     }).join("");
     var st = playerStats();
     $("#bag").innerHTML = topBar("背包與裝備", true) +
-      '<div class="bag-top"><div class="hero-mid">' + Art.hero(heroEq()) + '</div><div class="slots">' + slots + "</div></div>" +
+      '<div class="bag-top"><div class="hero-mid">' + heroArt(heroEq()) + (World.asset("hero-m-1") ? '<button class="btn ghost small" id="btnHero">更換主角</button>' : "") + '</div><div class="slots">' + slots + "</div></div>" +
       '<div class="stat-line">❤️ ' + st.hp + "　⚔️ " + st.atk + "　💥 " + pct(st.crit) + "　⏱️ " + st.time + "秒" +
       (st.shield ? "　🫧 護盾 " + st.shield : "") + (st.fifty ? "　✂️ " + st.fifty : "") + (st.hint ? "　💡 " + st.hint : "") + "</div>" +
       '<h3 class="sec">全部裝備（' + App.save.inv.length + "）</h3>" +
       '<div class="items">' + sortedInv().map(function (it) { return itemRow(it); }).join("") + "</div>";
     bindNav($("#bag"));
+    if ($("#btnHero")) $("#btnHero").addEventListener("click", function () { chooseHero(renderBag, true); });
     $all("[data-item]", $("#bag")).forEach(function (b) {
       b.addEventListener("click", function () { itemDetail(b.getAttribute("data-item"), renderBag); });
     });
@@ -927,7 +961,7 @@
   function itemDetail(id, back) {
     var it = findItem(id); if (!it) return;
     var eqd = App.save.eq[it.slot] === it.id;
-    var m = modal('<div class="detail r' + it.r + '">' + Art.itemIcon(it) + "<h3 style=\"color:" + I.RARITY[it.r].color + '">' + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</h3>" +
+    var m = modal('<div class="detail r' + it.r + '">' + iconOf(it) + "<h3 style=\"color:" + I.RARITY[it.r].color + '">' + esc(it.name) + (it.lv ? " +" + it.lv : "") + "</h3>" +
       "<p>" + I.SLOTS[it.slot].name + "・" + I.RARITY[it.r].name + "</p><ul class=\"desc\">" +
       I.describe(it).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" +
       '<div class="row wrap"><button class="btn ghost" data-a="close">關閉</button>' +
