@@ -377,9 +377,9 @@
       '<div class="side hero-side"><div class="hero-wrap" id="heroWrap">' + heroArt(heroEq()) + '</div><div class="hpbar hero"><i id="heroHp"></i><span id="heroHpTxt"></span></div>' +
       '<div class="badges"><span id="comboTxt" class="combo"></span><span id="shieldTxt"></span></div></div>' +
       '<div id="fx" class="fx"></div></div>' +
-      '<div class="energy"><i id="energy"></i><button id="btnUlt" class="ult" disabled>必殺技</button></div>' +
-      '<div class="qcard" id="qcard"></div>' +
-      '<div class="skills"><button class="btn small skill" id="btnFifty"></button><button class="btn small skill" id="btnHint"></button></div>';
+      '<div class="brow"><div class="skills"><button class="btn small skill" id="btnFifty" title="刪去一個錯誤選項"></button><button class="btn small skill" id="btnHint" title="首字提示"></button></div>' +
+      '<div class="energy"><i id="energy"></i><button id="btnUlt" class="ult" disabled>必殺技</button></div></div>' +
+      '<div class="qcard" id="qcard"></div>';
     $("#btnQuit").addEventListener("click", function () {
       confirmBox("要撤退嗎？已學到的熟練度會保留，但拿不到 Boss 寶箱。", function () { endRun("撤退"); });
     });
@@ -418,9 +418,9 @@
     var u = $("#btnUlt");
     u.disabled = !(R.energy >= 100) || R.ult;
     u.textContent = R.ult ? "必殺準備中" : "必殺技";
-    $("#btnFifty").textContent = "✂️ 刪去錯誤選項 ×" + R.fifty;
+    $("#btnFifty").textContent = "✂️ 刪錯 ×" + R.fifty;
     $("#btnFifty").disabled = R.fifty <= 0 || R.locked;
-    $("#btnHint").textContent = "💡 首字提示 ×" + R.hint;
+    $("#btnHint").textContent = "💡 首字 ×" + R.hint;
     $("#btnHint").disabled = R.hint <= 0 || R.locked;
     $("#btnHint").style.display = R.hint > 0 || playerStats().hint > 0 ? "" : "none";
     $("#btnFifty").style.display = R.fifty > 0 || playerStats().fifty > 0 ? "" : "none";
@@ -546,20 +546,61 @@
       return '<button class="opt" data-k="' + k + '"><span class="okey">（' + (k + 1) + "）</span><span class=\"otxt\">" + (q.image ? "選第 " + (k + 1) + " 個" : optLabel(q, k)) + "</span></button>";
     }).join("");
     $("#qcard").innerHTML =
-      '<div class="qmeta">' + tag + '<span class="stars" title="熟練度">熟練度 ' + stars + "</span></div>" +
+      '<div class="qmeta">' + tag + '<div class="timer"><i id="timerBar"></i></div><span class="stars" title="熟練度">' + stars + "</span></div>" +
       '<div class="qtext">' + (q.image ? '<span class="qnum">第 ' + q.num + " 題</span>" : '<span class="qnum">' + q.num + ".</span>") + stemHTML(q) + "</div>" +
-      '<div class="timer"><i id="timerBar"></i></div>' +
-      '<div class="opts">' + opts + "</div>" +
+      '<div class="opts' + (q.image ? " img-opts" : "") + '">' + opts + "</div>" +
       '<div class="hint-box" id="hintBox"></div>';
     $all(".opt", $("#qcard")).forEach(function (b) {
       b.addEventListener("click", function () { answer(+b.getAttribute("data-k")); });
     });
     var img = $("#qcard .qimg");
-    if (img) img.addEventListener("click", function () { $("#qcard .qtext").classList.toggle("zoom"); });
+    if (img) {
+      img.addEventListener("click", function () { $("#qcard .qtext").classList.toggle("zoom"); });
+      img.addEventListener("load", fitQuestion);
+    }
+    fitQuestion();
     R.locked = false;
     updateHud();
     startTimer();
   }
+
+  /* 一屏看完：逐步縮小考卷字級（最小 FIT_MIN_FONT），仍放不下時再壓縮上方戰鬥畫面，
+   * 讓整題題目與四個選項不必上下捲動。圖片題則把圖片縮到剩餘空間。 */
+  function fitQuestion() {
+    var card = $("#qcard"), bt = $("#battle");
+    if (!card || !bt) return;
+    var max = C.FIT_MAX_FONT || 18, min = C.FIT_MIN_FONT || 14;
+    var over = function () { return card.scrollHeight > card.clientHeight + 1; };
+    bt.classList.remove("tight", "tighter");
+    card.style.setProperty("--qfs", max + "px");
+    var img = $(".qimg", card);
+    if (img) {
+      // 圖片高度 = 考卷可用高度 − 其他內容
+      img.style.maxHeight = "";
+      var rest = card.scrollHeight - img.offsetHeight;
+      img.style.maxHeight = Math.max(80, card.clientHeight - rest - 4) + "px";
+    }
+    // 先維持大字、縮戰鬥畫面；真的放不下才把字縮到最小值
+    var plan = [["", 16], ["tight", 16], ["tighter", 15], ["tighter", min]];
+    for (var i = 0; i < plan.length; i++) {
+      bt.classList.remove("tight", "tighter");
+      if (plan[i][0]) bt.classList.add(plan[i][0]);
+      var f = max;
+      card.style.setProperty("--qfs", f + "px");
+      while (over() && f > plan[i][1]) { f -= 0.5; card.style.setProperty("--qfs", f + "px"); }
+      if (!over()) return;
+    }
+  }
+  window.addEventListener("resize", function () { if (R && R.q && $("#battle.active")) fitQuestion(); });
+  // 測試用：網址帶 ?fitcheck 時可指定題號重畫考卷（自動化檢查每題是否一屏放得下）
+  if (/[?&]fitcheck/.test(location.search)) window.__fitQ = function (num) {
+    var q = App.learn.byNum[num];
+    R.q = { q: q, kind: "practice", order: [0, 1, 2, 3], intro: false, removed: [] };
+    renderQuestion(); clearInterval(R.timer);
+    var card = $("#qcard"), bt = $("#battle");
+    return { over: card.scrollHeight - card.clientHeight, fs: card.style.getPropertyValue("--qfs"),
+             arena: bt.classList.contains("tighter") ? 2 : bt.classList.contains("tight") ? 1 : 0 };
+  };
 
   function startTimer() {
     clearInterval(R.timer);
@@ -600,6 +641,7 @@
     var a = q.image ? "" : q.options[q.answer - 1];
     if (!a || a.length <= 2) { removeWrong(1); $("#hintBox").textContent = "💡 提示：已幫你刪去 1 個錯誤選項。"; }
     else $("#hintBox").textContent = "💡 提示：正解的第一個字是「" + a.charAt(0) + "」";
+    fitQuestion();
     updateHud();
   }
 

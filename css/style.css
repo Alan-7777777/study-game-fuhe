@@ -384,13 +384,23 @@ small { color: var(--muted); }
 /* ───── 戰鬥版面：上方遊戲主畫面固定可見，下方考卷式作答區 ───── */
 #battle.active { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; max-width: 760px; margin: 0 auto;
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); height: 100vh; height: 100dvh; box-sizing: border-box; }
-#battle .bhead { flex: none; margin-bottom: 6px; }
-#battle .arena { flex: none; height: clamp(170px, 36vh, 300px); min-height: 0; padding: 6px 10px; }
-#battle .hero-wrap { width: min(140px, 20vh); }
-#battle .mon-wrap { width: min(150px, 21vh); }
-#battle .energy { flex: none; height: 22px; margin: 6px 0; }
+#battle .bhead { flex: none; margin-bottom: 4px; min-height: 34px; }
+#battle .bhead .btn.small { padding: 5px 12px; }
+#battle .arena { flex: none; height: clamp(150px, 31vh, 300px); min-height: 0; padding: 4px 10px; }
+#battle .hero-wrap { width: min(140px, 17vh); }
+#battle .mon-wrap { width: min(150px, 18vh); }
+#battle.tight .arena { height: clamp(130px, 24vh, 240px); }
+#battle.tight .hero-wrap { width: min(120px, 13vh); }
+#battle.tight .mon-wrap { width: min(130px, 14vh); }
+#battle.tighter .arena { height: clamp(112px, 19vh, 200px); }
+#battle.tighter .hero-wrap { width: min(100px, 10.5vh); }
+#battle.tighter .mon-wrap { width: min(110px, 11.5vh); }
+#battle .brow { flex: none; display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+#battle .brow .energy { flex: 1 1 auto; height: 22px; margin: 0; }
+#battle .brow .ult { font-size: 13px; padding: 0 12px; }
 #battle .qcard { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-#battle .skills { flex: none; margin-top: 6px; }
+#battle .skills { flex: none; margin: 0; gap: 4px; flex-wrap: nowrap; }
+#battle .skills .skill { padding: 3px 8px; font-size: 12.5px; white-space: nowrap; }
 #battle .skills:empty, #battle .skills:not(:has(.skill:not([style*="none"]))) { display: none; }
 
 /* 考卷樣式 */
@@ -410,6 +420,21 @@ small { color: var(--muted); }
 .qcard .opt.wrong { border-color: var(--bad); background: #ffe8ea; }
 .qcard .opt.removed { opacity: .35; text-decoration: line-through; }
 @media (max-width: 520px) { .qcard .qtext { font-size: 17px; } .qcard .opt { font-size: 16.5px; padding: 7px 8px; } }
+
+/* 一屏看完：字級由 fitQuestion() 以 --qfs 控制，間距跟著字級縮放 */
+#battle .qcard { --qfs: 18px; padding: 8px 12px 6px; }
+#battle .qcard .qmeta { gap: 6px; margin-bottom: 4px; font-size: 12px; min-height: 18px; }
+#battle .qcard .qmeta .timer { flex: 1 1 auto; margin: 0; height: 6px; }
+#battle .qcard .qmeta .stars { margin-left: 0; font-size: 12px; letter-spacing: 0; }
+#battle .qcard .qtext { font-size: calc(var(--qfs) + 0.5px); line-height: 1.6; margin-bottom: 4px; }
+#battle .qcard .opts { gap: 0; }
+#battle .qcard .opt { font-size: var(--qfs); line-height: 1.45; padding: calc(var(--qfs) * .32) 8px; gap: 6px; align-items: flex-start; min-height: 38px; }
+#battle .qcard .hint-box { min-height: 0; margin-top: 4px; font-size: 14px; }
+#battle .qcard .hint-box:empty { display: none; }
+#battle .qcard .qimg { width: auto; max-width: 100%; object-fit: contain; }
+#battle .qcard .opts.img-opts { grid-template-columns: 1fr 1fr; }
+#battle .qcard .opts.img-opts { gap: 4px; }
+#battle .qcard .opts.img-opts .opt { border: 1px dashed #d9c9a8; justify-content: center; align-items: center; }
 body:has(#battle.active) .snd-btn { top: 56px; bottom: auto; right: 14px; width: 36px; height: 36px; font-size: 14px; border-width: 2px; }
 
 /* ───── Gemini 主角與寵物 ───── */
@@ -429,3 +454,9 @@ body:has(#battle.active) .snd-btn { top: 56px; bottom: auto; right: 14px; width:
 .hero-mid { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .map-hero .hero-art { animation: bob 1.6s ease-in-out infinite; }
 .pet-icon { object-fit: contain; }
+/* 戰鬥畫面壓縮時：怪物名稱改單行、護盾列不佔位，讓怪物本體留在畫面內 */
+#battle.tight .mon-name, #battle.tighter .mon-name { flex-direction: row; gap: 6px; font-size: 12px; padding: 1px 8px; margin-bottom: 0; }
+#battle.tight .mon-name small, #battle.tighter .mon-name small { font-size: 10px; }
+#battle.tight .mon-shield, #battle.tighter .mon-shield { min-height: 0; font-size: 11px; }
+#battle.tight .hpbar, #battle.tighter .hpbar { margin: 2px 0; width: 120px; }
+#battle.tight .badges, #battle.tighter .badges { min-height: 0; }
