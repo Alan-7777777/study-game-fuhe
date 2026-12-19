@@ -166,7 +166,7 @@ small { color: var(--muted); }
 .timer i.low { background: var(--bad); }
 .opts { display: grid; gap: 8px; }
 .opt { display: flex; gap: 10px; align-items: center; text-align: left; font-size: 17px; padding: 12px; border-radius: 14px; border: 3px solid var(--line); background: #fffaf4; cursor: pointer; font-family: inherit; color: var(--ink); }
-.opt:hover:not(:disabled) { border-color: var(--pri); }
+@media (hover: hover) { .opt:hover:not(:disabled) { border-color: var(--pri); } }
 .okey { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--line); display: grid; place-items: center; font-weight: 800; }
 .opt.right { border-color: var(--good); background: #e6fcef; }
 .opt.right .okey { background: var(--good); color: #fff; }
@@ -380,3 +380,34 @@ small { color: var(--muted); }
 #login .login-card .sub { margin: 4px 0; font-size: 14px; }
 #login .login-card .lbl { margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { .map-bg .slide { animation: none; } }
+
+/* ───── 戰鬥版面：上方遊戲主畫面固定可見，下方考卷式作答區 ───── */
+#battle.active { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; max-width: 760px; margin: 0 auto;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); height: 100vh; height: 100dvh; box-sizing: border-box; }
+#battle .bhead { flex: none; margin-bottom: 6px; }
+#battle .arena { flex: none; height: clamp(170px, 36vh, 300px); min-height: 0; padding: 6px 10px; }
+#battle .hero-wrap { width: min(140px, 20vh); }
+#battle .mon-wrap { width: min(150px, 21vh); }
+#battle .energy { flex: none; height: 22px; margin: 6px 0; }
+#battle .qcard { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#battle .skills { flex: none; margin-top: 6px; }
+#battle .skills:empty, #battle .skills:not(:has(.skill:not([style*="none"]))) { display: none; }
+
+/* 考卷樣式 */
+.qcard { background: #fffdf6; border: 1px solid #eadfc8; border-radius: 12px; padding: 12px 14px; box-shadow: 0 4px 14px #c8a97a33; }
+.qcard .qtext { font-family: "Noto Serif TC", "Source Han Serif TC", "PMingLiU", "新細明體", serif; font-weight: 600; font-size: 19px; line-height: 1.75; color: #2b2224; margin-bottom: 8px; }
+.qcard .qnum { font-weight: 900; margin-right: 6px; color: #2b2224; }
+.qcard .qmeta { margin-bottom: 4px; }
+.qcard .opts { gap: 2px; }
+.qcard .opt { font-family: "Noto Serif TC", "Source Han Serif TC", "PMingLiU", "新細明體", serif; font-size: 18px; line-height: 1.6; padding: 8px 10px; border-radius: 10px;
+  border: 2px solid transparent; background: transparent; align-items: flex-start; }
+@media (hover: hover) { .qcard .opt:hover:not(:disabled) { border-color: var(--pri); background: #fff4e6; } }
+.qcard .opt:active:not(:disabled) { background: #fff4e6; }
+.qcard .opt + .opt { border-top: 1px dashed #eadfc8; }
+.qcard .okey { width: auto; height: auto; border-radius: 0; background: none; font-weight: 900; flex: none; }
+.qcard .opt.right { border-color: var(--good); background: #e6fcef; }
+.qcard .opt.right .okey { background: none; color: var(--good); }
+.qcard .opt.wrong { border-color: var(--bad); background: #ffe8ea; }
+.qcard .opt.removed { opacity: .35; text-decoration: line-through; }
+@media (max-width: 520px) { .qcard .qtext { font-size: 17px; } .qcard .opt { font-size: 16.5px; padding: 7px 8px; } }
+body:has(#battle.active) .snd-btn { top: 56px; bottom: auto; right: 14px; width: 36px; height: 36px; font-size: 14px; border-width: 2px; }

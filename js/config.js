@@ -30,6 +30,7 @@ window.GAME_CONFIG = {
   BOSS_ATK: 20,
 
   // ── 戰鬥趣味機制 ──
+  SHUFFLE_OPTIONS: false,  // 選項順序維持題庫原樣（Alan 2026-12-19 要求）
   BOSS_SHIELD: 3,          // Boss 護盾格數：連續答對這麼多題才破盾（答錯會補滿），破盾後傷害 ×2
   GOLDEN_RATE: 0.12,       // 每隻小怪變成「金色史萊姆」的機率（只在練習/複習題）
   GOLDEN_TIME: 10,         // 金色史萊姆限時秒數

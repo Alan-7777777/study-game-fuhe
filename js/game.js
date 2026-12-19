@@ -468,7 +468,7 @@
   }
 
   function canShuffle(q) {
-    if (q.image) return false;
+    if (!C.SHUFFLE_OPTIONS || q.image) return false;
     return !q.options.some(function (o) { return /以上|皆|兩者|二者|均是|均非|\(\d\)|（\d）|甲|乙/.test(o); });
   }
 
@@ -510,11 +510,11 @@
     var stars = "";
     for (var k = 0; k < 5; k++) stars += k < lv ? "★" : "☆";
     var opts = Q.order.map(function (k) {
-      return '<button class="opt" data-k="' + k + '"><span class="okey">' + (k + 1) + "</span><span>" + optLabel(q, k) + "</span></button>";
+      return '<button class="opt" data-k="' + k + '"><span class="okey">（' + (k + 1) + "）</span><span class=\"otxt\">" + (q.image ? "選第 " + (k + 1) + " 個" : optLabel(q, k)) + "</span></button>";
     }).join("");
     $("#qcard").innerHTML =
-      '<div class="qmeta">' + tag + '<span class="qnum">第 ' + q.num + ' 題</span><span class="stars" title="熟練度">' + stars + "</span></div>" +
-      '<div class="qtext">' + stemHTML(q) + "</div>" +
+      '<div class="qmeta">' + tag + '<span class="stars" title="熟練度">熟練度 ' + stars + "</span></div>" +
+      '<div class="qtext">' + (q.image ? '<span class="qnum">第 ' + q.num + " 題</span>" : '<span class="qnum">' + q.num + ".</span>") + stemHTML(q) + "</div>" +
       '<div class="timer"><i id="timerBar"></i></div>' +
       '<div class="opts">' + opts + "</div>" +
       '<div class="hint-box" id="hintBox"></div>';
